@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
 '''
 @author: Winter Snowfall
-@version: 5.12
-@date: 29/11/2025
-
-Warning: Built for use with python 3.6+
+@version: 5.20
+@date: 21/11/2026
 '''
 
 import sqlite3
@@ -74,16 +72,6 @@ CREATE_GOG_INSTALLERS_DELTA_QUERY = ('CREATE TABLE gog_installers_delta (gid_int
                                      'gid_int_false_positive INTEGER NOT NULL, '
                                      'gid_int_false_positive_reason TEXT)')
 
-CREATE_GOG_PRICES_QUERY = ('CREATE TABLE gog_prices (gpr_int_nr INTEGER PRIMARY KEY, '
-                           'gpr_int_added TEXT NOT NULL, '
-                           'gpr_int_outdated TEXT, '
-                           'gpr_int_id INTEGER NOT NULL, '
-                           'gpr_int_title TEXT, '
-                           'gpr_int_country_code TEXT NOT NULL, '
-                           'gpr_currency TEXT NOT NULL, '
-                           'gpr_base_price REAL NOT NULL, '
-                           'gpr_final_price REAL NOT NULL)')
-
 CREATE_GOG_PRODUCTS_QUERY = ('CREATE TABLE gog_products (gp_int_nr INTEGER PRIMARY KEY, '
                              'gp_int_added TEXT NOT NULL, '
                              'gp_int_delisted TEXT, '
@@ -119,21 +107,6 @@ CREATE_GOG_PRODUCTS_QUERY = ('CREATE TABLE gog_products (gp_int_nr INTEGER PRIMA
                              'gp_v2_description TEXT, '
                              'gp_v2_localizations TEXT, '
                              'gp_changelog TEXT)')
-
-CREATE_GOG_RATINGS_QUERY = ('CREATE TABLE gog_ratings (grt_int_nr INTEGER PRIMARY KEY, '
-                            'grt_int_added TEXT NOT NULL, '
-                            'grt_int_removed TEXT, '
-                            'grt_int_updated TEXT, '
-                            'grt_int_json_payload TEXT NOT NULL, '
-                            'grt_int_json_diff TEXT, '
-                            'grt_int_id INTEGER UNIQUE NOT NULL, '
-                            'grt_int_title TEXT NOT NULL, '
-                            'grt_review_count INTEGER NOT NULL, '
-                            'grt_avg_rating REAL NOT NULL, '
-                            'grt_avg_rating_count INTEGER NOT NULL, '
-                            'grt_avg_rating_verified_owner REAL NOT NULL, '
-                            'grt_avg_rating_verified_owner_count INTEGER NOT NULL, '
-                            'grt_is_reviewable INTEGER NOT NULL)')
 
 CREATE_GOG_RELEASES_QUERY = ('CREATE TABLE gog_releases (gr_int_nr INTEGER PRIMARY KEY, '
                              'gr_int_added TEXT NOT NULL, '
@@ -188,10 +161,7 @@ if __name__ == "__main__":
                 db_cursor.execute(CREATE_GOG_FORUMS_QUERY)
                 db_cursor.execute(CREATE_GOG_INSTALLERS_DELTA_QUERY)
                 db_cursor.execute('CREATE INDEX gid_int_id_os_index ON gog_installers_delta (gid_int_id, gid_int_os)')
-                db_cursor.execute(CREATE_GOG_PRICES_QUERY)
-                db_cursor.execute('CREATE INDEX gpr_int_id_index ON gog_prices (gpr_int_id)')
                 db_cursor.execute(CREATE_GOG_PRODUCTS_QUERY)
-                db_cursor.execute(CREATE_GOG_RATINGS_QUERY)
                 db_cursor.execute(CREATE_GOG_RELEASES_QUERY)
                 db_connection.commit()
 

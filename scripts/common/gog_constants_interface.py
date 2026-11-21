@@ -1,9 +1,7 @@
 '''
 @author: Winter Snowfall
-@version: 5.11
-@date: 30/10/2026
-
-Warning: Built for use with python 3.6+
+@version: 5.20
+@date: 21/11/2026
 '''
 
 class ConstantsInterface:

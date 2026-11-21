@@ -1,9 +1,9 @@
 # gog_gles
-A collection of scripts that call publicly available GOG APIs in order to keep track of game, installer, Galaxy builds, ratings and pricing updates.
+A collection of scripts that call publicly available GOG APIs in order to keep track of game, installer, Galaxy build and forum updates.
 
 ## What does gog_gles do?
 
-It provides several python3 scripts which call publicly available GOG APIs in order to collect product data and store it in an SQLite database, which can then be queried in order to detect updates and other changes to game cards, changelogs, installers/files, Galaxy builds, ratings, prices and forum pages.
+It provides several python3 scripts which call publicly available GOG APIs in order to collect product data and store it in an SQLite database, which can then be queried in order to detect updates and other changes to game cards, changelogs, installers/files, Galaxy builds and forum pages.
 
 ## What do I need to do to get it running on my PC?
 
@@ -51,26 +51,13 @@ python3 gog_products_scan.py -e
 python3 gog_builds_scan.py -p
 ```
 
-**9.** Populate initial pricing data, based on the previously collected product ids:
-
-**IMPORTANT** First make sure you've set the currency list/region you're interested in tracking by editing the *gog_prices_scan.conf* file. See the below section on pricing scans for more details.
-```
-python3 gog_prices_scan.py -u
-```
-
-**10.** Populate initial ratings data, based on the previously collected product ids:
-
-```
-python3 gog_ratings_scan.py -u
-```
-
-**11.** Do an initial query of (Galaxy) releases using all the previously extracted product ids:
+**9.** Do an initial query of (Galaxy) releases using all the previously extracted product ids:
 
 ```
 python3 gog_releases_scan.py -p
 ```
 
-**12.** Populate initial forum pages data:
+**10.** Populate initial forum pages data:
 
 ```
 python3 gog_forums_scan.py
@@ -78,11 +65,11 @@ python3 gog_forums_scan.py
 
 You're now good to go!
 
-All database tables should be populated with data. This is essentially a snapshot of all the game ids, associated installer/file entries, ratings, releases, forum pages and (optionally) prices reported by the GOG APIs.
+All database tables should be populated with data. This is essentially a snapshot of all the game ids, associated installer/file entries, releases and forum pages reported by the GOG APIs.
 
 ## How do I handle update scans?
 
-Assuming you've followed the steps described above, you are now ready to run update scans and detect any changes to product ids, associated installer/file entries, Galaxy builds and prices.
+Assuming you've followed the steps described above, you are now ready to run update scans and detect any changes to product ids, associated installer/file entries and Galaxy builds.
 
 All you need to do is run the provided bash script:
 ```
@@ -92,12 +79,6 @@ All you need to do is run the provided bash script:
 Wait for the script to finish collecting all the required data.
 
 You can now run the provided SQL queries against the *gog_gles.db* file to list the updates. The queries are included in the sql script file (*sql\gog_updates.sql*). Any SQLite client can be used to this purpose. I personally recommend getting **DB Browser for SQLite**: https://sqlitebrowser.org/.
-
-## What about pricing scans?
-
-The *gog_prices_scan.py* script will retrieve pricing data for configured currencies (or *all* currencies, as reported by the API) in a certain region. Multiple regions may be kept track of, but would require separate scans with the *country_code* parameter set accordingly in the config file.
-
-Pricing scans will automatically be triggered by update scans, as described above - price changes will be logged as new entries while exiting ones will be outdated, in the interest of tracking historical data and trends. I've also included an sql script for listing discounts based on collected data.
 
 ## Do you support the use of HTTP/HTTPS proxies?
 

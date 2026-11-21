@@ -30,16 +30,6 @@ then
     ./gog_releases_scan.py -p
     ./gog_releases_scan.py -r
 
-    # can be moved outside of the weekly scan block
-    # if more regular pricing updates are preferred
-    ./gog_prices_scan.py -u
-    ./gog_prices_scan.py -a
-
-    # can be moved outside of the weekly scan block
-    # if more regular ratings updates are preferred
-    ./gog_ratings_scan.py -u
-    ./gog_ratings_scan.py -r
-
     # uncomment if you want to generate statistical charts
     #./gog_plot_gen.py -t -f id
     #./gog_plot_gen.py -t -f release
