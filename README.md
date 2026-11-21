@@ -1,19 +1,19 @@
 # gog_gles
-A collection of scripts that call publicly available GOG APIs in order to keep track of game, installer, Galaxy build and forum updates.
+A collection of scripts that call publicly available GOG APIs in order to keep track of game, installer and Galaxy build updates.
 
 ## What does gog_gles do?
 
-It provides several python3 scripts which call publicly available GOG APIs in order to collect product data and store it in an SQLite database, which can then be queried in order to detect updates and other changes to game cards, changelogs, installers/files, Galaxy builds and forum pages.
+It provides several python3 scripts which call publicly available GOG APIs in order to collect product data and store it in an SQLite database, which can then be queried in order to detect updates and other changes to game cards, changelogs, installers/files and Galaxy builds.
 
 ## What do I need to do to get it running on my PC?
 
 **1.** You will need a **python3.6+** environment. Most Linux distros will come with python3 installed - make sure you pick one which comes with **python 3.6** or above.
 
-**2.** The following python3 packages need to be installed: `html2text, requests, brotli, lxml, matplotlib, tk`
+**2.** The following python3 packages need to be installed: `html2text, requests, brotli, matplotlib, tk`
 
 On Linux, you will need to install the packages using the distro's default package manager. For Debian-based/derived distros, this should do the trick:
 ```
-sudo apt-get install python3-html2text python3-requests python3-brotli python3-lxml python3-matplotlib python3-tk
+sudo apt-get install python3-html2text python3-requests python3-brotli python3-matplotlib python3-tk
 ```
 
 **3.** Switch to the scripts directory:
@@ -57,15 +57,9 @@ python3 gog_builds_scan.py -p
 python3 gog_releases_scan.py -p
 ```
 
-**10.** Populate initial forum pages data:
-
-```
-python3 gog_forums_scan.py
-```
-
 You're now good to go!
 
-All database tables should be populated with data. This is essentially a snapshot of all the game ids, associated installer/file entries, releases and forum pages reported by the GOG APIs.
+All database tables should be populated with data. This is essentially a snapshot of all the game ids, associated installer/file entries, and releases reported by the GOG APIs.
 
 ## How do I handle update scans?
 
