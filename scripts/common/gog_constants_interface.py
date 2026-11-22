@@ -1,7 +1,7 @@
 '''
 @author: Winter Snowfall
-@version: 5.20
-@date: 21/11/2026
+@version: 5.21
+@date: 22/11/2026
 '''
 
 class ConstantsInterface:

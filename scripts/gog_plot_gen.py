@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 '''
 @author: Winter Snowfall
-@version: 5.20
-@date: 21/11/2026
+@version: 5.21
+@date: 22/11/2026
 '''
 
 import sqlite3
@@ -353,40 +353,49 @@ if __name__ == "__main__":
 
     date_now = datetime.now().strftime('%d/%m/%Y')
 
-    if plot_mode == 'timeline':
-        try:
-            logger.info('--- Running in ID TIMELINE mode ---')
+    match plot_mode:
+        case 'timeline':
+            try:
+                logger.info('--- Running in ID TIMELINE mode ---')
 
-            with sqlite3.connect(DB_FILE_PATH) as db_connection:
-                plot_id_timeline(plot_mode, timeline_field, date_now, db_connection)
+                with sqlite3.connect(DB_FILE_PATH) as db_connection:
+                    plot_id_timeline(plot_mode, timeline_field, date_now, db_connection)
 
-                db_connection.execute(ConstantsInterface.OPTIMIZE_QUERY)
+                    db_connection.execute(ConstantsInterface.OPTIMIZE_QUERY)
 
-        except SystemExit:
-            logger.info('Stopping timeline generation...')
+                logger.info('Done generating timeline chart.')
 
-    elif plot_mode == 'distribution':
-        try:
-            logger.info('--- Running in ID DISTRIBUTION mode (all) ---')
+            except SystemExit:
+                logger.info('Stopping timeline chart generation...')
 
-            with sqlite3.connect(DB_FILE_PATH) as db_connection:
-                plot_id_distribution(plot_mode, date_now, db_connection)
+        case 'distribution':
+            try:
+                logger.info('--- Running in ID DISTRIBUTION mode (all) ---')
 
-                db_connection.execute(ConstantsInterface.OPTIMIZE_QUERY)
+                with sqlite3.connect(DB_FILE_PATH) as db_connection:
+                    plot_id_distribution(plot_mode, date_now, db_connection)
 
-        except SystemExit:
-            logger.info('Stopping distribution generation...')
+                    db_connection.execute(ConstantsInterface.OPTIMIZE_QUERY)
 
-    elif plot_mode == 'incremental':
-        try:
-            logger.info('--- Running in ID DISTRIBUTION mode (incremental) ---')
+                logger.info('Done generating distribution chart.')
 
-            with sqlite3.connect(DB_FILE_PATH) as db_connection:
-                plot_id_distribution(plot_mode, date_now, db_connection)
+            except SystemExit:
+                logger.info('Stopping distribution chart generation...')
 
-                db_connection.execute(ConstantsInterface.OPTIMIZE_QUERY)
+        case 'incremental':
+            try:
+                logger.info('--- Running in ID DISTRIBUTION mode (incremental) ---')
 
-        except SystemExit:
-            logger.info('Stopping incremental generation...')
+                with sqlite3.connect(DB_FILE_PATH) as db_connection:
+                    plot_id_distribution(plot_mode, date_now, db_connection)
 
-    logger.info('All done! Exiting...')
+                    db_connection.execute(ConstantsInterface.OPTIMIZE_QUERY)
+
+                logger.info('Done generating incremental distribution chart.')
+
+            except SystemExit:
+                logger.info('Stopping incremental distribution chart generation...')
+
+        case _:
+            # can't be hit, since we're not using a configuration file entry
+            pass

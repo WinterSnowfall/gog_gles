@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 '''
 @author: Winter Snowfall
-@version: 5.20
-@date: 21/11/2026
+@version: 5.21
+@date: 22/11/2026
 '''
 
 import json
@@ -18,7 +18,6 @@ import difflib
 import re
 import os
 from sys import argv
-from shutil import copy2
 from configparser import ConfigParser
 from datetime import datetime
 from time import sleep
@@ -479,8 +478,6 @@ if __name__ == "__main__":
         # ids that will be skipped, for one reason or another
         SKIP_IDS = [int(product_id.strip()) for product_id in
                     general_section.get('skip_ids').split(',') if product_id != '']
-        CONF_BACKUP = general_section.get('conf_backup')
-        DB_BACKUP = general_section.get('db_backup')
         HTTP_TIMEOUT = general_section.getint('http_timeout')
         RETRY_COUNT = general_section.getint('retry_count')
         RETRY_SLEEP_INTERVAL = general_section.getint('retry_sleep_interval')
@@ -518,26 +515,6 @@ if __name__ == "__main__":
         elif args.removed:
             scan_mode = 'removed'
 
-    # boolean 'true' or scan_mode specific activation
-    if CONF_BACKUP == 'true' or CONF_BACKUP == scan_mode:
-        if os.path.exists(CONF_FILE_PATH):
-            # create a backup of the existing conf file - mostly for debugging/recovery
-            copy2(CONF_FILE_PATH, CONF_FILE_PATH + '.bak')
-            logger.info('Successfully created conf file backup.')
-        else:
-            logger.critical('Could find specified conf file!')
-            raise SystemExit(2)
-
-    # boolean 'true' or scan_mode specific activation
-    if DB_BACKUP == 'true' or DB_BACKUP == scan_mode:
-        if os.path.exists(DB_FILE_PATH):
-            # create a backup of the existing db - mostly for debugging/recovery
-            copy2(DB_FILE_PATH, DB_FILE_PATH + '.bak')
-            logger.info('Successfully created DB backup.')
-        else:
-            logger.critical('Could find specified DB file!')
-            raise SystemExit(3)
-
     # inter-process resources locks
     db_lock = multiprocessing.Lock()
     config_lock = multiprocessing.Lock()
@@ -566,454 +543,410 @@ if __name__ == "__main__":
             #ProxyInterface.stop_proxy_process()
             ProxyInterface.start_proxy_process()
 
-    if scan_mode == 'full':
-        logger.info('--- Running in FULL scan mode ---')
+    match scan_mode:
+        case 'full':
+            logger.info('--- Running in FULL scan mode ---')
 
-        full_scan_section = configParser['FULL_SCAN']
-        ID_SAVE_INTERVAL = full_scan_section.getint('id_save_interval')
-        # number of active connection processes
-        CONNECTION_PROCESSES = full_scan_section.getint('connection_processes')
-        # STOP_ID = 2147483647, in order to scan the full range,
-        # stopping at the upper limit of a 32 bit signed integer type
-        STOP_ID = full_scan_section.getint('stop_id')
-        # product_id will restart from scan_id
-        product_id = full_scan_section.getint('start_id')
-        # reduce starting point by a save interval to account for any process overlap
-        if product_id > ID_SAVE_INTERVAL: product_id -= ID_SAVE_INTERVAL
+            full_scan_section = configParser['FULL_SCAN']
+            ID_SAVE_INTERVAL = full_scan_section.getint('id_save_interval')
+            # number of active connection processes
+            CONNECTION_PROCESSES = full_scan_section.getint('connection_processes')
+            # STOP_ID = 2147483647, in order to scan the full range,
+            # stopping at the upper limit of a 32 bit signed integer type
+            STOP_ID = full_scan_section.getint('stop_id')
+            # product_id will restart from scan_id
+            product_id = full_scan_section.getint('start_id')
+            # reduce starting point by a save interval to account for any process overlap
+            if product_id > ID_SAVE_INTERVAL: product_id -= ID_SAVE_INTERVAL
 
-        logger.info(f'Restarting scan from id: {product_id}.')
+            logger.info(f'Restarting scan from id: {product_id}.')
 
-        stop_id_reached = False
-        id_queue = multiprocessing.Queue(CONNECTION_PROCESSES * 2)
-        process_list = []
+            stop_id_reached = False
+            id_queue = multiprocessing.Queue(CONNECTION_PROCESSES * 2)
+            process_list = []
 
-        try:
-            for process_no in range(CONNECTION_PROCESSES):
-                # apply spacing to single digit process_no for nicer logging in case of 10+ processes
-                PROCESS_LOGGING_FILLER = '0' if CONNECTION_PROCESSES > 9 and process_no < 9 else ''
-                process_tag_nice = ''.join(('P#', PROCESS_LOGGING_FILLER, str(process_no + 1), ' '))
-
-                process = multiprocessing.Process(target=worker_process,
-                                                  args=(process_tag_nice, scan_mode, id_queue, db_lock, config_lock,
-                                                        proxy_lock, HTTPS_PROXY, proxy_event, fail_event, terminate_event),
-                                                  daemon=True)
-                process.start()
-                process_list.append(process)
-                sleep(ConstantsInterface.PROCESS_START_WAIT_INTERVAL)
-
-            while not stop_id_reached and not terminate_event.is_set():
-                try:
-                    if product_id not in SKIP_IDS:
-                        id_queue.put(product_id, True, ConstantsInterface.QUEUE_WAIT_TIMEOUT)
-                        logger.debug(f'Processing the following id: {product_id}.')
-                    else:
-                        logger.warning(f'Skipping the following id: {product_id}.')
-
-                    product_id += 1
-
-                    if product_id > STOP_ID:
-                        logger.info(f'Stop id of {STOP_ID} reached. Halting processing...')
-                        stop_id_reached = True
-
-                except queue.Full:
-                    logger.debug('Timed out on queue insert.')
-
-        except SystemExit:
             try:
-                terminate_event.set()
-                logger.info('Stopping full scan...')
-            except:
-                terminate_event.set()
+                for process_no in range(CONNECTION_PROCESSES):
+                    # apply spacing to single digit process_no for nicer logging in case of 10+ processes
+                    PROCESS_LOGGING_FILLER = '0' if CONNECTION_PROCESSES > 9 and process_no < 9 else ''
+                    process_tag_nice = ''.join(('P#', PROCESS_LOGGING_FILLER, str(process_no + 1), ' '))
 
-        finally:
-            logger.info('Waiting for the worker processes to complete...')
+                    process = multiprocessing.Process(target=worker_process,
+                                                      args=(process_tag_nice, scan_mode, id_queue, db_lock, config_lock,
+                                                            proxy_lock, HTTPS_PROXY, proxy_event, fail_event, terminate_event),
+                                                      daemon=True)
+                    process.start()
+                    process_list.append(process)
+                    sleep(ConstantsInterface.PROCESS_START_WAIT_INTERVAL)
 
-            for process in process_list:
-                process.join()
+                while not stop_id_reached and not terminate_event.is_set():
+                    try:
+                        if product_id not in SKIP_IDS:
+                            id_queue.put(product_id, True, ConstantsInterface.QUEUE_WAIT_TIMEOUT)
+                            logger.debug(f'Processing the following id: {product_id}.')
+                        else:
+                            logger.warning(f'Skipping the following id: {product_id}.')
 
-            logger.info('The worker processes have been stopped.')
+                        product_id += 1
 
-    elif scan_mode == 'update':
-        logger.info('--- Running in UPDATE scan mode ---')
+                        if product_id > STOP_ID:
+                            logger.info(f'Stop id of {STOP_ID} reached. Halting processing...')
+                            stop_id_reached = True
 
-        update_scan_section = configParser['UPDATE_SCAN']
+                    except queue.Full:
+                        logger.debug('Timed out on queue insert.')
 
-        try:
-            last_id = update_scan_section.getint('last_id')
-        except ValueError:
-            last_id = 0
+            except SystemExit:
+                try:
+                    terminate_event.set()
+                    logger.info('Stopping full scan...')
+                except:
+                    terminate_event.set()
 
-        ID_SAVE_FREQUENCY = update_scan_section.getint('id_save_frequency')
+            finally:
+                logger.info('Waiting for the worker processes to complete...')
 
-        if last_id > 0:
-            logger.info(f'Restarting update scan from id: {last_id}.')
+                for process in process_list:
+                    process.join()
 
-        try:
-            with requests.Session() as session, sqlite3.connect(DB_FILE_PATH) as db_connection:
-                db_cursor = db_connection.execute('SELECT DISTINCT gb_int_id FROM gog_builds WHERE gb_int_removed IS NULL AND '
-                                                  'gb_int_id > ? ORDER BY 1', (last_id,))
-                id_list = db_cursor.fetchall()
-                logger.debug('Retrieved all applicable product ids from the DB...')
+                logger.info('The worker processes have been stopped.')
 
-                last_id_counter = 0
+        case 'update':
+            logger.info('--- Running in UPDATE scan mode ---')
 
-                for id_entry in id_list:
-                    current_product_id = id_entry[0]
+            update_scan_section = configParser['UPDATE_SCAN']
 
-                    if current_product_id not in SKIP_IDS:
-                        logger.debug(f'Now processing id {current_product_id}...')
+            try:
+                last_id = update_scan_section.getint('last_id')
+            except ValueError:
+                last_id = 0
 
-                        for os_value in SUPPORTED_OSES:
-                            retries_complete = False
-                            retry_counter = 0
+            ID_SAVE_FREQUENCY = update_scan_section.getint('id_save_frequency')
 
-                            while not retries_complete and not terminate_event.is_set():
-                                if retry_counter > 0:
-                                    sleep_interval = (INCREMENTAL_RETRY_BASE ** (retry_counter - 1)) * RETRY_SLEEP_INTERVAL
-                                    logger.info(f'Sleeping for {sleep_interval} seconds due to throttling...')
-                                    sleep(sleep_interval)
+            if last_id > 0:
+                logger.info(f'Restarting update scan from id: {last_id}.')
 
-                                retries_complete = gog_builds_query('', current_product_id, os_value, scan_mode,
-                                                                    HTTPS_PROXY, db_lock, session, db_connection)
+            try:
+                with requests.Session() as session, sqlite3.connect(DB_FILE_PATH) as db_connection:
+                    db_cursor = db_connection.execute('SELECT DISTINCT gb_int_id FROM gog_builds WHERE gb_int_removed IS NULL AND '
+                                                      'gb_int_id > ? ORDER BY 1', (last_id,))
+                    id_list = db_cursor.fetchall()
+                    logger.debug('Retrieved all applicable product ids from the DB...')
 
-                                if retries_complete:
+                    last_id_counter = 0
+
+                    for id_entry in id_list:
+                        current_product_id = id_entry[0]
+
+                        if current_product_id not in SKIP_IDS:
+                            logger.debug(f'Now processing id {current_product_id}...')
+
+                            for os_value in SUPPORTED_OSES:
+                                retries_complete = False
+                                retry_counter = 0
+
+                                while not retries_complete and not terminate_event.is_set():
                                     if retry_counter > 0:
-                                        logger.info(f'Succesfully retried for {current_product_id}, {os_value}.')
+                                        sleep_interval = (INCREMENTAL_RETRY_BASE ** (retry_counter - 1)) * RETRY_SLEEP_INTERVAL
+                                        logger.info(f'Sleeping for {sleep_interval} seconds due to throttling...')
+                                        sleep(sleep_interval)
 
-                                    last_id_counter += 1
+                                    retries_complete = gog_builds_query('', current_product_id, os_value, scan_mode,
+                                                                        HTTPS_PROXY, db_lock, session, db_connection)
 
-                                else:
-                                    retry_counter += 1
-                                    # terminate the scan if the RETRY_COUNT limit is exceeded
-                                    if retry_counter > RETRY_COUNT:
-                                        logger.critical('Retry count exceeded, terminating scan!')
-                                        fail_event.set()
-                                        terminate_event.set()
-                    else:
-                        logger.warning(f'Skipping the following id: {current_product_id}.')
+                                    if retries_complete:
+                                        if retry_counter > 0:
+                                            logger.info(f'Succesfully retried for {current_product_id}, {os_value}.')
 
-                    if last_id_counter % ID_SAVE_FREQUENCY == 0 and not terminate_event.is_set():
-                        configParser.read(CONF_FILE_PATH)
-                        configParser['UPDATE_SCAN']['last_id'] = str(current_product_id)
+                                        last_id_counter += 1
 
-                        with open(CONF_FILE_PATH, 'w') as file:
-                            configParser.write(file)
+                                    else:
+                                        retry_counter += 1
+                                        # terminate the scan if the RETRY_COUNT limit is exceeded
+                                        if retry_counter > RETRY_COUNT:
+                                            logger.critical('Retry count exceeded, terminating scan!')
+                                            fail_event.set()
+                                            terminate_event.set()
+                        else:
+                            logger.warning(f'Skipping the following id: {current_product_id}.')
 
-                        logger.info(f'Saved scan up to last_id of {current_product_id}.')
+                        if last_id_counter % ID_SAVE_FREQUENCY == 0 and not terminate_event.is_set():
+                            configParser.read(CONF_FILE_PATH)
+                            configParser['UPDATE_SCAN']['last_id'] = str(current_product_id)
 
-                db_connection.execute(ConstantsInterface.OPTIMIZE_QUERY)
+                            with open(CONF_FILE_PATH, 'w') as file:
+                                configParser.write(file)
 
-        except SystemExit:
-            terminate_event.set()
-            logger.info('Stopping update scan...')
+                            logger.info(f'Saved scan up to last_id of {current_product_id}.')
 
-    elif scan_mode == 'products':
-        logger.info('--- Running in PRODUCTS scan mode ---')
+                    db_connection.execute(ConstantsInterface.OPTIMIZE_QUERY)
 
-        try:
-            with requests.Session() as session, sqlite3.connect(DB_FILE_PATH) as db_connection:
-                # select all existing ids from the gog_products table which are not already present in the
-                # gog_builds table and atempt to scan them from matching builds API entries
-                db_cursor = db_connection.execute('SELECT gp_id FROM gog_products WHERE gp_id NOT IN '
-                                                  '(SELECT DISTINCT gb_int_id FROM gog_builds ORDER BY 1) '
-                                                  'ORDER BY 1')
-                id_list = db_cursor.fetchall()
-                logger.debug('Retrieved all applicable product ids from the DB...')
+            except SystemExit:
+                terminate_event.set()
+                logger.info('Stopping update scan...')
 
-                for id_entry in id_list:
-                    current_product_id = id_entry[0]
+        case 'products':
+            logger.info('--- Running in PRODUCTS scan mode ---')
 
-                    if current_product_id not in SKIP_IDS:
-                        logger.debug(f'Now processing id {current_product_id}...')
+            try:
+                with requests.Session() as session, sqlite3.connect(DB_FILE_PATH) as db_connection:
+                    # select all existing ids from the gog_products table which are not already present in the
+                    # gog_builds table and atempt to scan them from matching builds API entries
+                    db_cursor = db_connection.execute('SELECT gp_id FROM gog_products WHERE gp_id NOT IN '
+                                                      '(SELECT DISTINCT gb_int_id FROM gog_builds ORDER BY 1) '
+                                                      'ORDER BY 1')
+                    id_list = db_cursor.fetchall()
+                    logger.debug('Retrieved all applicable product ids from the DB...')
 
-                        for os_value in SUPPORTED_OSES:
-                            retries_complete = False
-                            retry_counter = 0
+                    for id_entry in id_list:
+                        current_product_id = id_entry[0]
 
-                            while not retries_complete and not terminate_event.is_set():
-                                if retry_counter > 0:
-                                    sleep_interval = (INCREMENTAL_RETRY_BASE ** (retry_counter - 1)) * RETRY_SLEEP_INTERVAL
-                                    logger.info(f'Sleeping for {sleep_interval} seconds due to throttling...')
-                                    sleep(sleep_interval)
+                        if current_product_id not in SKIP_IDS:
+                            logger.debug(f'Now processing id {current_product_id}...')
 
-                                retries_complete = gog_builds_query('', current_product_id, os_value, scan_mode,
-                                                                    HTTPS_PROXY, db_lock, session, db_connection)
+                            for os_value in SUPPORTED_OSES:
+                                retries_complete = False
+                                retry_counter = 0
 
-                                if retries_complete:
+                                while not retries_complete and not terminate_event.is_set():
                                     if retry_counter > 0:
-                                        logger.info(f'Succesfully retried for {current_product_id}, {os_value}.')
-                                else:
-                                    retry_counter += 1
-                                    # terminate the scan if the RETRY_COUNT limit is exceeded
-                                    if retry_counter > RETRY_COUNT:
-                                        logger.critical('Retry count exceeded, terminating scan!')
-                                        fail_event.set()
-                                        terminate_event.set()
-                    else:
-                        logger.warning(f'Skipping the following id: {current_product_id}.')
+                                        sleep_interval = (INCREMENTAL_RETRY_BASE ** (retry_counter - 1)) * RETRY_SLEEP_INTERVAL
+                                        logger.info(f'Sleeping for {sleep_interval} seconds due to throttling...')
+                                        sleep(sleep_interval)
 
-                db_connection.execute(ConstantsInterface.OPTIMIZE_QUERY)
+                                    retries_complete = gog_builds_query('', current_product_id, os_value, scan_mode,
+                                                                        HTTPS_PROXY, db_lock, session, db_connection)
 
-        except SystemExit:
-            terminate_event.set()
-            logger.info('Stopping products scan...')
+                                    if retries_complete:
+                                        if retry_counter > 0:
+                                            logger.info(f'Succesfully retried for {current_product_id}, {os_value}.')
+                                    else:
+                                        retry_counter += 1
+                                        # terminate the scan if the RETRY_COUNT limit is exceeded
+                                        if retry_counter > RETRY_COUNT:
+                                            logger.critical('Retry count exceeded, terminating scan!')
+                                            fail_event.set()
+                                            terminate_event.set()
+                        else:
+                            logger.warning(f'Skipping the following id: {current_product_id}.')
 
-    elif scan_mode == 'delta':
-        logger.info('--- Running in DELTA scan mode ---')
+                    db_connection.execute(ConstantsInterface.OPTIMIZE_QUERY)
 
-        # strip any punctuation or other grouping characters from builds/versions
-        STRIP_OUT_CHARS = [' ', ',', '.', '-', '_', '[', ']', '(', ')', '{', '}', '/', '\\']
-        # build a dictionary for translation-based removal
-        STRIP_OUT_DICT = {ord(strip_out_char): None for strip_out_char in STRIP_OUT_CHARS}
-        # static regex pattern for removing end-of-string RC identifier from builds/installers
-        GOG_RC_REMOVAL_REGEX = re.compile(r'RC[0-9]{1}$')
-        # static regex pattern for removing end-of-string GOG version strings from builds/installers
-        GOG_VERSION_REMOVAL_REGEX = re.compile(r'GOG[0-9]{0,5}$')
+            except SystemExit:
+                terminate_event.set()
+                logger.info('Stopping products scan...')
 
-        detected_discrepancies = {'windows': [], 'osx': []}
+        case 'delta':
+            logger.info('--- Running in DELTA scan mode ---')
 
-        try:
-            with sqlite3.connect(DB_FILE_PATH) as db_connection:
-                # select all existing ids from the gog_builds table (with valid builds) that are also present in the gog_files table
-                db_cursor = db_connection.execute('SELECT gb_int_id, gb_int_os, gb_int_title, gb_main_version_names FROM gog_builds '
-                                                  'WHERE gb_main_version_names IS NOT NULL AND gb_int_id IN '
-                                                  '(SELECT DISTINCT gf_int_id FROM gog_files WHERE gf_int_removed IS NULL ORDER BY 1)'
-                                                  ' ORDER BY 1')
-                delta_list = db_cursor.fetchall()
-                logger.debug('Retrieved all applicable product ids from the DB...')
+            # strip any punctuation or other grouping characters from builds/versions
+            STRIP_OUT_CHARS = [' ', ',', '.', '-', '_', '[', ']', '(', ')', '{', '}', '/', '\\']
+            # build a dictionary for translation-based removal
+            STRIP_OUT_DICT = {ord(strip_out_char): None for strip_out_char in STRIP_OUT_CHARS}
+            # static regex pattern for removing end-of-string RC identifier from builds/installers
+            GOG_RC_REMOVAL_REGEX = re.compile(r'RC[0-9]{1}$')
+            # static regex pattern for removing end-of-string GOG version strings from builds/installers
+            GOG_VERSION_REMOVAL_REGEX = re.compile(r'GOG[0-9]{0,5}$')
 
-                for delta_entry in delta_list:
-                    current_product_id = delta_entry[0]
-                    current_os_value = delta_entry[1]
-                    # 'osx' compatible products have installer OS field values of 'mac', not 'osx'...
-                    current_os_files = 'mac' if current_os_value == 'osx' else current_os_value
-                    logger.debug(f'Now processing id {current_product_id}, {current_os_value}...')
+            detected_discrepancies = {'windows': [], 'osx': []}
 
-                    current_product_title = delta_entry[2]
+            try:
+                with sqlite3.connect(DB_FILE_PATH) as db_connection:
+                    # select all existing ids from the gog_builds table (with valid builds) that are also present in the gog_files table
+                    db_cursor = db_connection.execute('SELECT gb_int_id, gb_int_os, gb_int_title, gb_main_version_names FROM gog_builds '
+                                                      'WHERE gb_main_version_names IS NOT NULL AND gb_int_id IN '
+                                                      '(SELECT DISTINCT gf_int_id FROM gog_files WHERE gf_int_removed IS NULL ORDER BY 1)'
+                                                      ' ORDER BY 1')
+                    delta_list = db_cursor.fetchall()
+                    logger.debug('Retrieved all applicable product ids from the DB...')
 
-                    current_main_version_names = delta_entry[3].split(ConstantsInterface.MVF_VALUE_SEPARATOR)
-                    logger.debug(f'Current builds main version names are: {current_main_version_names}.')
+                    for delta_entry in delta_list:
+                        current_product_id = delta_entry[0]
+                        current_os_value = delta_entry[1]
+                        # 'osx' compatible products have installer OS field values of 'mac', not 'osx'...
+                        current_os_files = 'mac' if current_os_value == 'osx' else current_os_value
+                        logger.debug(f'Now processing id {current_product_id}, {current_os_value}...')
 
-                    # restricing languages to 'en' only will solve a lot of version discrepancy problems,
-                    # as some installers get misversioned non-english languages added at later points in time,
-                    # however the following titles will no longer be tracked because of this
-                    # (mentioning them here for future reference):
-                    #
-                    # Kajko i Kokosz    1720224179    pl
-                    # Wolfenstein II: The New Colossus German Edition    1285433790    de
-                    # Anstoss 2 Gold Edition    1808817480    de
-                    # ANSTOSS 3: Der Fußballmanager    1886141726    de
-                    #
-                    db_cursor = db_connection.execute('SELECT DISTINCT gf_version FROM gog_files WHERE gf_int_id = ? AND gf_int_removed IS NULL '
-                                                      'AND gf_language = \'en\' AND gf_int_download_type = \'installer\' AND gf_os = ? '
-                                                      'AND gf_version IS NOT NULL ORDER BY gf_int_added DESC LIMIT 1',
-                                                      (current_product_id, current_os_files))
-                    latest_version = db_cursor.fetchone()
+                        current_product_title = delta_entry[2]
 
-                    if latest_version is not None:
-                        current_latest_build_version_orig = current_main_version_names[0].strip()
-                        logger.debug(f'Current latest main build version is: {current_latest_build_version_orig}.')
-                        current_latest_file_version_orig = latest_version[0].strip()
-                        logger.debug(f'Current latest file version is: {current_latest_file_version_orig}.')
+                        current_main_version_names = delta_entry[3].split(ConstantsInterface.MVF_VALUE_SEPARATOR)
+                        logger.debug(f'Current builds main version names are: {current_main_version_names}.')
 
-                        excluded = False
+                        # restricing languages to 'en' only will solve a lot of version discrepancy problems,
+                        # as some installers get misversioned non-english languages added at later points in time,
+                        # however the following titles will no longer be tracked because of this
+                        # (mentioning them here for future reference):
+                        #
+                        # Kajko i Kokosz    1720224179    pl
+                        # Wolfenstein II: The New Colossus German Edition    1285433790    de
+                        # Anstoss 2 Gold Edition    1808817480    de
+                        # ANSTOSS 3: Der Fußballmanager    1886141726    de
+                        #
+                        db_cursor = db_connection.execute('SELECT DISTINCT gf_version FROM gog_files WHERE gf_int_id = ? AND gf_int_removed IS NULL '
+                                                          'AND gf_language = \'en\' AND gf_int_download_type = \'installer\' AND gf_os = ? '
+                                                          'AND gf_version IS NOT NULL ORDER BY gf_int_added DESC LIMIT 1',
+                                                          (current_product_id, current_os_files))
+                        latest_version = db_cursor.fetchone()
 
-                        # convert to uppercase for comparisons
-                        current_latest_build_version = current_latest_build_version_orig.upper()
-                        current_latest_file_version = current_latest_file_version_orig.upper()
+                        if latest_version is not None:
+                            current_latest_build_version_orig = current_main_version_names[0].strip()
+                            logger.debug(f'Current latest main build version is: {current_latest_build_version_orig}.')
+                            current_latest_file_version_orig = latest_version[0].strip()
+                            logger.debug(f'Current latest file version is: {current_latest_file_version_orig}.')
 
-                        # remove any (A) identifiers from builds/installers
-                        current_latest_build_version = current_latest_build_version.replace('(A)', '')
-                        current_latest_file_version = current_latest_file_version.replace('(A)', '')
+                            excluded = False
 
-                        # remove any 'GALAXY HOTFIX' and 'GOG HOTFIX' strings from builds/installers
-                        current_latest_build_version = current_latest_build_version.replace('GALAXY HOTFIX', '')
-                        current_latest_file_version = current_latest_file_version.replace('GALAXY HOTFIX', '')
-                        current_latest_build_version = current_latest_build_version.replace('GOG HOTFIX', '')
-                        current_latest_file_version = current_latest_file_version.replace('GOG HOTFIX', '')
+                            # convert to uppercase for comparisons
+                            current_latest_build_version = current_latest_build_version_orig.upper()
+                            current_latest_file_version = current_latest_file_version_orig.upper()
 
-                        # remove punctuation/formatting/grouping characters
-                        current_latest_build_version = current_latest_build_version.translate(STRIP_OUT_DICT)
-                        current_latest_file_version = current_latest_file_version.translate(STRIP_OUT_DICT)
+                            # remove any (A) identifiers from builds/installers
+                            current_latest_build_version = current_latest_build_version.replace('(A)', '')
+                            current_latest_file_version = current_latest_file_version.replace('(A)', '')
 
-                        # strip any version/build set that starts with the letter 'V'
-                        if current_latest_build_version.startswith('V') and current_latest_file_version.startswith('V'):
-                            current_latest_build_version = current_latest_build_version[1:]
-                            current_latest_file_version = current_latest_file_version[1:]
+                            # remove any 'GALAXY HOTFIX' and 'GOG HOTFIX' strings from builds/installers
+                            current_latest_build_version = current_latest_build_version.replace('GALAXY HOTFIX', '')
+                            current_latest_file_version = current_latest_file_version.replace('GALAXY HOTFIX', '')
+                            current_latest_build_version = current_latest_build_version.replace('GOG HOTFIX', '')
+                            current_latest_file_version = current_latest_file_version.replace('GOG HOTFIX', '')
 
-                        # strip any version/build set that ends with the letter 'A'
-                        if current_latest_build_version.endswith('A') and current_latest_file_version.endswith('A'):
-                            current_latest_build_version = current_latest_build_version[:-1]
-                            current_latest_file_version = current_latest_file_version[:-1]
+                            # remove punctuation/formatting/grouping characters
+                            current_latest_build_version = current_latest_build_version.translate(STRIP_OUT_DICT)
+                            current_latest_file_version = current_latest_file_version.translate(STRIP_OUT_DICT)
 
-                        # remove RCX strings
-                        current_latest_build_version = GOG_RC_REMOVAL_REGEX.sub('', current_latest_build_version)
-                        logger.debug(f'Post RCX comparison build version is: {current_latest_build_version}.')
-                        current_latest_file_version = GOG_RC_REMOVAL_REGEX.sub('', current_latest_file_version)
-                        logger.debug(f'Post RCX comparison file version is: {current_latest_file_version}.')
+                            # strip any version/build set that starts with the letter 'V'
+                            if current_latest_build_version.startswith('V') and current_latest_file_version.startswith('V'):
+                                current_latest_build_version = current_latest_build_version[1:]
+                                current_latest_file_version = current_latest_file_version[1:]
 
-                        # remove (GOG-X) strings
-                        current_latest_build_version = GOG_VERSION_REMOVAL_REGEX.sub('', current_latest_build_version)
-                        logger.debug(f'Post GOG-X comparison build version is: {current_latest_build_version}.')
-                        current_latest_file_version = GOG_VERSION_REMOVAL_REGEX.sub('', current_latest_file_version)
-                        logger.debug(f'Post GOG-X comparison file version is: {current_latest_file_version}.')
+                            # strip any version/build set that ends with the letter 'A'
+                            if current_latest_build_version.endswith('A') and current_latest_file_version.endswith('A'):
+                                current_latest_build_version = current_latest_build_version[:-1]
+                                current_latest_file_version = current_latest_file_version[:-1]
 
-                        # exclude any blank entries (blanked after previous filtering)
-                        # as well as some weird corner-case matches due to GOG's versioning madness
-                        if current_latest_file_version == '' or current_latest_build_version == '':
-                            excluded = True
-                        elif current_latest_build_version[0] == 'V' and current_latest_build_version[1:] == current_latest_file_version:
-                            excluded = True
-                        elif current_latest_build_version[-1] == 'A' and current_latest_build_version[:-1] == current_latest_file_version:
-                            excluded = True
-                        elif current_latest_build_version[-1] == 'G' and current_latest_build_version[:-1] == current_latest_file_version:
-                            excluded = True
-                        elif current_latest_file_version[0] == 'V' and current_latest_file_version[1:] == current_latest_build_version:
-                            excluded = True
-                        elif current_latest_file_version[-1] == 'A' and current_latest_file_version[:-1] == current_latest_build_version:
-                            excluded = True
+                            # remove RCX strings
+                            current_latest_build_version = GOG_RC_REMOVAL_REGEX.sub('', current_latest_build_version)
+                            logger.debug(f'Post RCX comparison build version is: {current_latest_build_version}.')
+                            current_latest_file_version = GOG_RC_REMOVAL_REGEX.sub('', current_latest_file_version)
+                            logger.debug(f'Post RCX comparison file version is: {current_latest_file_version}.')
 
-                        if not excluded and current_latest_file_version != current_latest_build_version:
-                            # add detected discrepancy to its OS list
-                            detected_discrepancies[current_os_value].append(current_product_id)
-                            # use MAX on gid_int_false_positive, although there should only ever be one entry
-                            db_cursor.execute('SELECT COUNT(*), MAX(gid_int_false_positive) FROM gog_installers_delta WHERE gid_int_id = ? '
-                                              'AND gid_int_os = ? AND gid_int_fixed IS NULL', (current_product_id, current_os_value))
-                            installer_delta_entry_count, current_false_positive = db_cursor.fetchone()
+                            # remove (GOG-X) strings
+                            current_latest_build_version = GOG_VERSION_REMOVAL_REGEX.sub('', current_latest_build_version)
+                            logger.debug(f'Post GOG-X comparison build version is: {current_latest_build_version}.')
+                            current_latest_file_version = GOG_VERSION_REMOVAL_REGEX.sub('', current_latest_file_version)
+                            logger.debug(f'Post GOG-X comparison file version is: {current_latest_file_version}.')
 
-                            # false positive status should be set to False for new entries
-                            current_false_positive = False if current_false_positive is None else current_false_positive
+                            # exclude any blank entries (blanked after previous filtering)
+                            # as well as some weird corner-case matches due to GOG's versioning madness
+                            if current_latest_file_version == '' or current_latest_build_version == '':
+                                excluded = True
+                            elif current_latest_build_version[0] == 'V' and current_latest_build_version[1:] == current_latest_file_version:
+                                excluded = True
+                            elif current_latest_build_version[-1] == 'A' and current_latest_build_version[:-1] == current_latest_file_version:
+                                excluded = True
+                            elif current_latest_build_version[-1] == 'G' and current_latest_build_version[:-1] == current_latest_file_version:
+                                excluded = True
+                            elif current_latest_file_version[0] == 'V' and current_latest_file_version[1:] == current_latest_build_version:
+                                excluded = True
+                            elif current_latest_file_version[-1] == 'A' and current_latest_file_version[:-1] == current_latest_build_version:
+                                excluded = True
 
-                            if installer_delta_entry_count != 0:
-                                db_cursor.execute('SELECT COUNT(*) FROM gog_installers_delta WHERE gid_int_id = ? AND gid_int_os = ? '
-                                                  'AND gid_int_latest_galaxy_build = ? AND gid_int_latest_installer_version = ? AND gid_int_fixed IS NULL',
-                                                  (current_product_id, current_os_value, current_latest_build_version_orig, current_latest_file_version_orig))
-                                installer_version_delta_entry_count = db_cursor.fetchone()[0]
+                            if not excluded and current_latest_file_version != current_latest_build_version:
+                                # add detected discrepancy to its OS list
+                                detected_discrepancies[current_os_value].append(current_product_id)
+                                # use MAX on gid_int_false_positive, although there should only ever be one entry
+                                db_cursor.execute('SELECT COUNT(*), MAX(gid_int_false_positive) FROM gog_installers_delta WHERE gid_int_id = ? '
+                                                  'AND gid_int_os = ? AND gid_int_fixed IS NULL', (current_product_id, current_os_value))
+                                installer_delta_entry_count, current_false_positive = db_cursor.fetchone()
 
-                                if installer_version_delta_entry_count != 0:
-                                    logger.debug(f'Discrepancy already logged for {current_product_id}: {current_product_title}, {current_os_value}. Skipping.')
-                                else:
-                                    logger.debug(f'Found outdated discrepancy for {current_product_id}: {current_product_title}, {current_os_value}.')
-                                    # gid_int_updated, gid_int_latest_galaxy_build,
-                                    # gid_int_latest_installer_version, gid_int_id, gid_int_os
-                                    db_cursor.execute(UPDATE_INSTALLERS_DELTA_QUERY, (datetime.now().isoformat(' '), current_latest_build_version_orig,
-                                                                                      current_latest_file_version_orig, current_product_id, current_os_value))
-                                    db_connection.commit()
-                                    logger.info(f'~~~ Successfully updated the entry for {current_product_id}: {current_product_title}, {current_os_value}.')
+                                # false positive status should be set to False for new entries
+                                current_false_positive = False if current_false_positive is None else current_false_positive
 
-                                    if current_false_positive:
-                                        # any update to a discrepancy should reset the false positive state of an entry,
-                                        # but leave the false positive reason in place for tracking purposes
-                                        db_cursor.execute('UPDATE gog_installers_delta SET gid_int_false_positive = 0 '
-                                                          'WHERE gid_int_id = ? AND gid_int_os = ? AND gid_int_fixed IS NULL',
-                                                          (current_product_id, current_os_value))
+                                if installer_delta_entry_count != 0:
+                                    db_cursor.execute('SELECT COUNT(*) FROM gog_installers_delta WHERE gid_int_id = ? AND gid_int_os = ? '
+                                                      'AND gid_int_latest_galaxy_build = ? AND gid_int_latest_installer_version = ? AND gid_int_fixed IS NULL',
+                                                      (current_product_id, current_os_value, current_latest_build_version_orig, current_latest_file_version_orig))
+                                    installer_version_delta_entry_count = db_cursor.fetchone()[0]
+
+                                    if installer_version_delta_entry_count != 0:
+                                        logger.debug(f'Discrepancy already logged for {current_product_id}: {current_product_title}, {current_os_value}. Skipping.')
+                                    else:
+                                        logger.debug(f'Found outdated discrepancy for {current_product_id}: {current_product_title}, {current_os_value}.')
+                                        # gid_int_updated, gid_int_latest_galaxy_build,
+                                        # gid_int_latest_installer_version, gid_int_id, gid_int_os
+                                        db_cursor.execute(UPDATE_INSTALLERS_DELTA_QUERY, (datetime.now().isoformat(' '), current_latest_build_version_orig,
+                                                                                          current_latest_file_version_orig, current_product_id, current_os_value))
                                         db_connection.commit()
-                                        logger.warning(f'False positive status has been reset for {current_product_id}, {current_os_value}.')
+                                        logger.info(f'~~~ Successfully updated the entry for {current_product_id}: {current_product_title}, {current_os_value}.')
 
-                            else:
-                                logger.debug(f'Found new discrepancy for {current_product_id}: {current_product_title}, {current_os_value}.')
-                                # gid_int_nr, gid_int_added, gid_int_fixed, gid_int_updated, gid_int_id, gid_int_title,
-                                # gid_int_os, gid_int_latest_galaxy_build, gid_int_latest_installer_version,
-                                # gid_int_false_positive, gid_int_false_positive_reason
-                                db_cursor.execute(INSERT_INSTALLERS_DELTA_QUERY, (None, datetime.now().isoformat(' '), None, None, current_product_id, current_product_title,
-                                                                                  current_os_value, current_latest_build_version_orig, current_latest_file_version_orig,
-                                                                                  current_false_positive, None))
-                                db_connection.commit()
-                                logger.info(f'+++ Successfully added an entry for {current_product_id}: {current_product_title}, {current_os_value}.')
+                                        if current_false_positive:
+                                            # any update to a discrepancy should reset the false positive state of an entry,
+                                            # but leave the false positive reason in place for tracking purposes
+                                            db_cursor.execute('UPDATE gog_installers_delta SET gid_int_false_positive = 0 '
+                                                              'WHERE gid_int_id = ? AND gid_int_os = ? AND gid_int_fixed IS NULL',
+                                                              (current_product_id, current_os_value))
+                                            db_connection.commit()
+                                            logger.warning(f'False positive status has been reset for {current_product_id}, {current_os_value}.')
 
-                    else:
-                        logger.debug(f'Product with id {current_product_id} is on the exclusion list. Skipping.')
+                                else:
+                                    logger.debug(f'Found new discrepancy for {current_product_id}: {current_product_title}, {current_os_value}.')
+                                    # gid_int_nr, gid_int_added, gid_int_fixed, gid_int_updated, gid_int_id, gid_int_title,
+                                    # gid_int_os, gid_int_latest_galaxy_build, gid_int_latest_installer_version,
+                                    # gid_int_false_positive, gid_int_false_positive_reason
+                                    db_cursor.execute(INSERT_INSTALLERS_DELTA_QUERY, (None, datetime.now().isoformat(' '), None, None, current_product_id, current_product_title,
+                                                                                      current_os_value, current_latest_build_version_orig, current_latest_file_version_orig,
+                                                                                      current_false_positive, None))
+                                    db_connection.commit()
+                                    logger.info(f'+++ Successfully added an entry for {current_product_id}: {current_product_title}, {current_os_value}.')
 
-                # verify if previosly logged discrepancies have been fixed
-                db_cursor.execute('SELECT DISTINCT gid_int_id, gid_int_title, gid_int_os FROM gog_installers_delta WHERE gid_int_fixed IS NULL ORDER BY 1')
-                discrepancy_list = db_cursor.fetchall()
+                        else:
+                            logger.debug(f'Product with id {current_product_id} is on the exclusion list. Skipping.')
 
-                for discrepancy in discrepancy_list:
-                    current_product_id = discrepancy[0]
-                    current_product_title = discrepancy[1]
-                    current_os_value = discrepancy[2]
+                    # verify if previosly logged discrepancies have been fixed
+                    db_cursor.execute('SELECT DISTINCT gid_int_id, gid_int_title, gid_int_os FROM gog_installers_delta WHERE gid_int_fixed IS NULL ORDER BY 1')
+                    discrepancy_list = db_cursor.fetchall()
 
-                    if current_product_id not in detected_discrepancies[current_os_value]:
-                        logger.debug(f'Discrepancy for {current_product_id}: {current_product_title}, {current_os_value} has been fixed.')
-                        # also clear any existing manually set reason if a false positive entry is marked as resolved
-                        db_cursor.execute('UPDATE gog_installers_delta SET gid_int_fixed = ?, gid_int_false_positive = 0, gid_int_false_positive_reason = NULL '
-                                          'WHERE gid_int_id = ? AND gid_int_os = ? AND gid_int_fixed IS NULL',
-                                          (datetime.now().isoformat(' '), current_product_id, current_os_value))
-                        db_connection.commit()
-                        logger.info(f'--- Successfully updated fixed status for {current_product_id}: {current_product_title}, {current_os_value}.')
+                    for discrepancy in discrepancy_list:
+                        current_product_id = discrepancy[0]
+                        current_product_title = discrepancy[1]
+                        current_os_value = discrepancy[2]
 
-                db_connection.execute(ConstantsInterface.OPTIMIZE_QUERY)
+                        if current_product_id not in detected_discrepancies[current_os_value]:
+                            logger.debug(f'Discrepancy for {current_product_id}: {current_product_title}, {current_os_value} has been fixed.')
+                            # also clear any existing manually set reason if a false positive entry is marked as resolved
+                            db_cursor.execute('UPDATE gog_installers_delta SET gid_int_fixed = ?, gid_int_false_positive = 0, gid_int_false_positive_reason = NULL '
+                                              'WHERE gid_int_id = ? AND gid_int_os = ? AND gid_int_fixed IS NULL',
+                                              (datetime.now().isoformat(' '), current_product_id, current_os_value))
+                            db_connection.commit()
+                            logger.info(f'--- Successfully updated fixed status for {current_product_id}: {current_product_title}, {current_os_value}.')
 
-        except SystemExit:
-            terminate_event.set()
-            logger.info('Stopping delta scan...')
+                    db_connection.execute(ConstantsInterface.OPTIMIZE_QUERY)
 
-    elif scan_mode == 'manual':
-        logger.info('--- Running in MANUAL scan mode ---')
+            except SystemExit:
+                terminate_event.set()
+                logger.info('Stopping delta scan...')
 
-        manual_scan_section = configParser['MANUAL_SCAN']
-        id_list = []
+        case 'manual':
+            logger.info('--- Running in MANUAL scan mode ---')
 
-        try:
-            id_list = [int(product_id.strip()) for product_id in
-                       manual_scan_section.get('id_list').split(',') if product_id != '']
-        except ValueError:
-            logger.critical('Could not parse id list!')
-            raise SystemExit(4)
+            manual_scan_section = configParser['MANUAL_SCAN']
+            id_list = []
 
-        if len(id_list) == 0:
-            logger.warning('Nothing to scan!')
-            raise SystemExit(0)
+            try:
+                id_list = [int(product_id.strip()) for product_id in
+                        manual_scan_section.get('id_list').split(',') if product_id != '']
+            except ValueError:
+                logger.critical('Could not parse id list!')
+                raise SystemExit(2)
 
-        try:
-            with requests.Session() as session, sqlite3.connect(DB_FILE_PATH) as db_connection:
-                for product_id in id_list:
-                    logger.info(f'Running scan for id {product_id}...')
+            if len(id_list) == 0:
+                logger.warning('Nothing to scan!')
+                raise SystemExit(0)
 
-                    for os_value in SUPPORTED_OSES:
-                        retries_complete = False
-                        retry_counter = 0
-
-                        while not retries_complete and not terminate_event.is_set():
-                            if retry_counter > 0:
-                                logger.warning(f'Retry number {retry_counter}. Sleeping for {RETRY_SLEEP_INTERVAL}s...')
-                                sleep(RETRY_SLEEP_INTERVAL)
-                                logger.warning(f'Reprocessing id {product_id}...')
-
-                            retries_complete = gog_builds_query('', product_id, os_value, scan_mode,
-                                                                HTTPS_PROXY, db_lock, session, db_connection)
-
-                            if retries_complete:
-                                if retry_counter > 0:
-                                    logger.info(f'Succesfully retried for {product_id}, {os_value}.')
-                            else:
-                                retry_counter += 1
-                                # terminate the scan if the RETRY_COUNT limit is exceeded
-                                if retry_counter > RETRY_COUNT:
-                                    logger.critical('Retry count exceeded, terminating scan!')
-                                    fail_event.set()
-                                    terminate_event.set()
-
-                db_connection.execute(ConstantsInterface.OPTIMIZE_QUERY)
-
-        except SystemExit:
-            terminate_event.set()
-            logger.info('Stopping manual scan...')
-
-    elif scan_mode == 'removed':
-        logger.info('--- Running in REMOVED scan mode ---')
-
-        try:
-            with requests.Session() as session, sqlite3.connect(DB_FILE_PATH) as db_connection:
-                db_cursor = db_connection.execute('SELECT DISTINCT gb_int_id FROM gog_builds WHERE gb_int_removed IS NOT NULL ORDER BY 1')
-                id_list = db_cursor.fetchall()
-                logger.debug('Retrieved all removed build ids from the DB...')
-
-                for id_entry in id_list:
-                    current_product_id = id_entry[0]
-
-                    if current_product_id not in SKIP_IDS:
-                        logger.info(f'Running scan for id {current_product_id}...')
+            try:
+                with requests.Session() as session, sqlite3.connect(DB_FILE_PATH) as db_connection:
+                    for product_id in id_list:
+                        logger.info(f'Running scan for id {product_id}...')
 
                         for os_value in SUPPORTED_OSES:
                             retries_complete = False
@@ -1023,14 +956,14 @@ if __name__ == "__main__":
                                 if retry_counter > 0:
                                     logger.warning(f'Retry number {retry_counter}. Sleeping for {RETRY_SLEEP_INTERVAL}s...')
                                     sleep(RETRY_SLEEP_INTERVAL)
-                                    logger.warning(f'Reprocessing id {current_product_id}...')
+                                    logger.warning(f'Reprocessing id {product_id}...')
 
-                                retries_complete = gog_builds_query('', current_product_id, os_value, scan_mode,
+                                retries_complete = gog_builds_query('', product_id, os_value, scan_mode,
                                                                     HTTPS_PROXY, db_lock, session, db_connection)
 
                                 if retries_complete:
                                     if retry_counter > 0:
-                                        logger.info(f'Succesfully retried for {current_product_id}, {os_value}.')
+                                        logger.info(f'Succesfully retried for {product_id}, {os_value}.')
                                 else:
                                     retry_counter += 1
                                     # terminate the scan if the RETRY_COUNT limit is exceeded
@@ -1038,14 +971,63 @@ if __name__ == "__main__":
                                         logger.critical('Retry count exceeded, terminating scan!')
                                         fail_event.set()
                                         terminate_event.set()
-                    else:
-                        logger.warning(f'Skipping the following id: {current_product_id}.')
 
-                db_connection.execute(ConstantsInterface.OPTIMIZE_QUERY)
+                    db_connection.execute(ConstantsInterface.OPTIMIZE_QUERY)
 
-        except SystemExit:
-            terminate_event.set()
-            logger.info('Stopping removed scan...')
+            except SystemExit:
+                terminate_event.set()
+                logger.info('Stopping manual scan...')
+
+        case 'removed':
+            logger.info('--- Running in REMOVED scan mode ---')
+
+            try:
+                with requests.Session() as session, sqlite3.connect(DB_FILE_PATH) as db_connection:
+                    db_cursor = db_connection.execute('SELECT DISTINCT gb_int_id FROM gog_builds WHERE gb_int_removed IS NOT NULL ORDER BY 1')
+                    id_list = db_cursor.fetchall()
+                    logger.debug('Retrieved all removed build ids from the DB...')
+
+                    for id_entry in id_list:
+                        current_product_id = id_entry[0]
+
+                        if current_product_id not in SKIP_IDS:
+                            logger.info(f'Running scan for id {current_product_id}...')
+
+                            for os_value in SUPPORTED_OSES:
+                                retries_complete = False
+                                retry_counter = 0
+
+                                while not retries_complete and not terminate_event.is_set():
+                                    if retry_counter > 0:
+                                        logger.warning(f'Retry number {retry_counter}. Sleeping for {RETRY_SLEEP_INTERVAL}s...')
+                                        sleep(RETRY_SLEEP_INTERVAL)
+                                        logger.warning(f'Reprocessing id {current_product_id}...')
+
+                                    retries_complete = gog_builds_query('', current_product_id, os_value, scan_mode,
+                                                                        HTTPS_PROXY, db_lock, session, db_connection)
+
+                                    if retries_complete:
+                                        if retry_counter > 0:
+                                            logger.info(f'Succesfully retried for {current_product_id}, {os_value}.')
+                                    else:
+                                        retry_counter += 1
+                                        # terminate the scan if the RETRY_COUNT limit is exceeded
+                                        if retry_counter > RETRY_COUNT:
+                                            logger.critical('Retry count exceeded, terminating scan!')
+                                            fail_event.set()
+                                            terminate_event.set()
+                        else:
+                            logger.warning(f'Skipping the following id: {current_product_id}.')
+
+                    db_connection.execute(ConstantsInterface.OPTIMIZE_QUERY)
+
+            except SystemExit:
+                terminate_event.set()
+                logger.info('Stopping removed scan...')
+
+        case _:
+            logger.error('Invalid scan mode. Please correct the value in the configuration file!')
+            raise SystemExit(3)
 
     if HTTPS_PROXY and START_PROXY:
         ProxyInterface.stop_proxy_process()
@@ -1062,4 +1044,4 @@ if __name__ == "__main__":
 
     # return a non-zero exit code if a scan failure was encountered
     if terminate_event.is_set() and fail_event.is_set():
-        raise SystemExit(5)
+        raise SystemExit(4)

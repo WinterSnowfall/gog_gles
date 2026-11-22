@@ -6,6 +6,10 @@ WEEKLYSCANDAY=6
 
 cd scripts
 
+# uncomment if you first want to
+# back up the existing DB file
+#./gog_db_schema.py -b
+
 ./gog_products_scan.py -n
 ./gog_products_scan.py -u
 ./gog_products_scan.py -e
@@ -36,6 +40,10 @@ then
     # only relevant if you set the correct cutoff_date
     #./gog_plot_gen.py -i
 fi
+
+# uncomment if you want to compact
+# (vacuum) the updated DB file
+#./gog_db_schema.py -v
 
 cd ..
 

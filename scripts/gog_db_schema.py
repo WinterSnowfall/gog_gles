@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 '''
 @author: Winter Snowfall
-@version: 5.20
-@date: 21/11/2026
+@version: 5.21
+@date: 22/11/2026
 '''
 
 import sqlite3
@@ -10,6 +10,7 @@ import logging
 import argparse
 import os
 from sys import argv
+from shutil import copy2
 
 # logging configuration block
 LOGGER_FORMAT = '%(asctime)s %(levelname)s >>> %(message)s'
@@ -124,12 +125,13 @@ if __name__ == "__main__":
 
     group = parser.add_mutually_exclusive_group()
     group.add_argument('-c', '--create', help='Create the GOG DB and schema', action='store_true')
+    group.add_argument('-b', '--backup', help='Create a backup of the GOG DB', action='store_true')
     group.add_argument('-v', '--vacuum', help='Vacuum (compact) the GOG DB', action='store_true')
 
     args = parser.parse_args()
 
     # set default operation mode
-    db_mode = 'create';
+    db_mode = 'create'
 
     # detect any parameter overrides and set the db_mode accordingly
     if len(argv) > 1:
@@ -137,42 +139,62 @@ if __name__ == "__main__":
 
         if args.create:
             db_mode = 'create'
+        elif args.backup:
+            db_mode = 'backup'
         elif args.vacuum:
             db_mode = 'vacuum'
 
-    if db_mode == 'create':
-        logger.info('--- Running in CREATE DB mode ---')
+    match db_mode:
+        case 'create':
+            logger.info('--- Running in CREATE DB mode ---')
 
-        if not os.path.exists(DB_FILE_PATH):
-            logger.info('No DB file detected. Creating new SQLite DB...')
+            if not os.path.exists(DB_FILE_PATH):
+                logger.info('No DB file detected. Creating new SQLite DB...')
 
-            with sqlite3.connect(DB_FILE_PATH) as db_connection:
-                db_cursor = db_connection.cursor()
-                db_cursor.execute(CREATE_GOG_BUILDS_QUERY)
-                db_cursor.execute('CREATE UNIQUE INDEX gb_int_id_os_index ON gog_builds (gb_int_id, gb_int_os)')
-                db_cursor.execute(CREATE_GOG_FILES_QUERY)
-                db_cursor.execute('CREATE INDEX gf_int_id_index ON gog_files (gf_int_id)')
-                db_cursor.execute(CREATE_GOG_INSTALLERS_DELTA_QUERY)
-                db_cursor.execute('CREATE INDEX gid_int_id_os_index ON gog_installers_delta (gid_int_id, gid_int_os)')
-                db_cursor.execute(CREATE_GOG_PRODUCTS_QUERY)
-                db_cursor.execute(CREATE_GOG_RELEASES_QUERY)
-                db_connection.commit()
+                with sqlite3.connect(DB_FILE_PATH) as db_connection:
+                    db_cursor = db_connection.cursor()
+                    db_cursor.execute(CREATE_GOG_BUILDS_QUERY)
+                    db_cursor.execute('CREATE UNIQUE INDEX gb_int_id_os_index ON gog_builds (gb_int_id, gb_int_os)')
+                    db_cursor.execute(CREATE_GOG_FILES_QUERY)
+                    db_cursor.execute('CREATE INDEX gf_int_id_index ON gog_files (gf_int_id)')
+                    db_cursor.execute(CREATE_GOG_INSTALLERS_DELTA_QUERY)
+                    db_cursor.execute('CREATE INDEX gid_int_id_os_index ON gog_installers_delta (gid_int_id, gid_int_os)')
+                    db_cursor.execute(CREATE_GOG_PRODUCTS_QUERY)
+                    db_cursor.execute(CREATE_GOG_RELEASES_QUERY)
+                    db_connection.commit()
 
-            logger.info('DB created successfully.')
-        else:
-            logger.error('Existing DB file detected. Please delete the existing file if you are attempting to recreate the DB!')
+                logger.info('DB created successfully.')
+            else:
+                logger.error('Existing DB file detected. Please delete the existing file if you are attempting to recreate the DB!')
+                raise SystemExit(1)
 
-    elif db_mode == 'vacuum':
-        logger.info('--- Running in VACUUM DB mode ---')
+        case 'backup':
+            logger.info('--- Running in BACK UP DB mode ---')
 
-        if os.path.exists(DB_FILE_PATH):
-            logger.info('DB file detected. Vacuuming the DB...')
+            if os.path.exists(DB_FILE_PATH):
+                # create a backup of the existing db - mostly for debugging/recovery
+                copy2(DB_FILE_PATH, DB_FILE_PATH + '.bak')
+                logger.info('Successfully created db backup.')
+            else:
+                logger.critical('No DB file detected. Nothing to back up!')
+                raise SystemExit(2)
 
-            with sqlite3.connect(DB_FILE_PATH) as db_connection:
-                db_cursor = db_connection.cursor()
-                db_cursor.execute('VACUUM')
-                db_connection.commit()
+        case 'vacuum':
+            logger.info('--- Running in VACUUM DB mode ---')
 
-            logger.info('Vacuuming completed.')
-        else:
-            logger.error('No DB file detected. Nothing to Vacuum!')
+            if os.path.exists(DB_FILE_PATH):
+                logger.info('DB file detected. Vacuuming the DB...')
+
+                with sqlite3.connect(DB_FILE_PATH) as db_connection:
+                    db_cursor = db_connection.cursor()
+                    db_cursor.execute('VACUUM')
+                    db_connection.commit()
+
+                logger.info('Vacuuming completed.')
+            else:
+                logger.error('No DB file detected. Nothing to vacuum!')
+                raise SystemExit(3)
+
+        case _:
+            # can't be hit, since we're not using a configuration file entry
+            pass

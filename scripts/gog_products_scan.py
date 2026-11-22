@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 '''
 @author: Winter Snowfall
-@version: 5.20
-@date: 21/11/2026
+@version: 5.21
+@date: 22/11/2026
 '''
 
 import json
@@ -18,7 +18,6 @@ import difflib
 import re
 import os
 from sys import argv
-from shutil import copy2
 from configparser import ConfigParser
 from html2text import html2text
 from datetime import datetime
@@ -1197,8 +1196,6 @@ if __name__ == "__main__":
         # ids that will be skipped, for one reason or another
         SKIP_IDS = [int(product_id.strip()) for product_id in
                     general_section.get('skip_ids').split(',') if product_id != '']
-        CONF_BACKUP = general_section.get('conf_backup')
-        DB_BACKUP = general_section.get('db_backup')
         HTTP_TIMEOUT = general_section.getint('http_timeout')
         RETRY_COUNT = general_section.getint('retry_count')
         RETRY_SLEEP_INTERVAL = general_section.getint('retry_sleep_interval')
@@ -1254,26 +1251,6 @@ if __name__ == "__main__":
         elif args.delisted:
             scan_mode = 'delisted'
 
-    # boolean 'true' or scan_mode specific activation
-    if CONF_BACKUP == 'true' or CONF_BACKUP == scan_mode:
-        if os.path.exists(CONF_FILE_PATH):
-            # create a backup of the existing conf file - mostly for debugging/recovery
-            copy2(CONF_FILE_PATH, CONF_FILE_PATH + '.bak')
-            logger.info('Successfully created conf file backup.')
-        else:
-            logger.critical('Could find specified conf file!')
-            raise SystemExit(3)
-
-    # boolean 'true' or scan_mode specific activation
-    if DB_BACKUP == 'true' or DB_BACKUP == scan_mode:
-        if os.path.exists(DB_FILE_PATH):
-            # create a backup of the existing db - mostly for debugging/recovery
-            copy2(DB_FILE_PATH, DB_FILE_PATH + '.bak')
-            logger.info('Successfully created db backup.')
-        else:
-            logger.critical('Could find specified DB file!')
-            raise SystemExit(4)
-
     # for HTTPS proxy use
     if HTTPS_PROXY:
         logger.warning('+++ HTTPS proxy mode enabled +++')
@@ -1302,499 +1279,201 @@ if __name__ == "__main__":
     fail_event = multiprocessing.Event()
     fail_event.clear()
 
-    if scan_mode == 'full':
-        logger.info('--- Running in FULL scan mode ---')
+    match scan_mode:
+        case 'full':
+            logger.info('--- Running in FULL scan mode ---')
 
-        full_scan_section = configParser['FULL_SCAN']
-        ID_SAVE_INTERVAL = full_scan_section.getint('id_save_interval')
-        # 50 is the max id batch size allowed by the bulk products API
-        IDS_IN_BATCH = full_scan_section.getint('ids_in_batch')
-        # number of active connection processes
-        CONNECTION_PROCESSES = full_scan_section.getint('connection_processes')
-        # stop_id = 2147483647, in order to scan the full range,
-        # stopping at the upper limit of a 32 bit signed integer type
-        STOP_ID = full_scan_section.getint('stop_id')
-        # product_id will restart from scan_id
-        product_id = full_scan_section.getint('start_id')
-        # reduce starting point by a batch to account for any process overlap
-        if product_id > ID_SAVE_INTERVAL: product_id -= ID_SAVE_INTERVAL
+            full_scan_section = configParser['FULL_SCAN']
+            ID_SAVE_INTERVAL = full_scan_section.getint('id_save_interval')
+            # 50 is the max id batch size allowed by the bulk products API
+            IDS_IN_BATCH = full_scan_section.getint('ids_in_batch')
+            # number of active connection processes
+            CONNECTION_PROCESSES = full_scan_section.getint('connection_processes')
+            # stop_id = 2147483647, in order to scan the full range,
+            # stopping at the upper limit of a 32 bit signed integer type
+            STOP_ID = full_scan_section.getint('stop_id')
+            # product_id will restart from scan_id
+            product_id = full_scan_section.getint('start_id')
+            # reduce starting point by a batch to account for any process overlap
+            if product_id > ID_SAVE_INTERVAL: product_id -= ID_SAVE_INTERVAL
 
-        logger.info(f'Restarting scan from id: {product_id}.')
+            logger.info(f'Restarting scan from id: {product_id}.')
 
-        stop_id_reached = False
-        id_queue = multiprocessing.Queue(CONNECTION_PROCESSES * 2)
-        process_list = []
+            stop_id_reached = False
+            id_queue = multiprocessing.Queue(CONNECTION_PROCESSES * 2)
+            process_list = []
 
-        try:
-            for process_no in range(CONNECTION_PROCESSES):
-                # apply spacing to single digit process_no for nicer logging in case of 10+ processes
-                PROCESS_LOGGING_FILLER = '0' if CONNECTION_PROCESSES > 9 and process_no < 9 else ''
-                process_tag_nice = ''.join(('P#', PROCESS_LOGGING_FILLER, str(process_no + 1), ' '))
-
-                process = multiprocessing.Process(target=worker_process,
-                                                  args=(process_tag_nice, scan_mode, id_queue, db_lock, config_lock,
-                                                        proxy_lock, HTTPS_PROXY, proxy_event, fail_event, terminate_event),
-                                                  daemon=True)
-                process.start()
-                process_list.append(process)
-                sleep(ConstantsInterface.PROCESS_START_WAIT_INTERVAL)
-
-            while not stop_id_reached and not terminate_event.is_set():
-                try:
-                    # pass only the start product_id for the current batch
-                    id_queue.put(product_id, True, ConstantsInterface.QUEUE_WAIT_TIMEOUT)
-                    # skip an IDS_IN_BATCH interval
-                    product_id += IDS_IN_BATCH
-
-                    if product_id > STOP_ID:
-                        logger.info(f'Stop id of {STOP_ID} reached. Halting processing...')
-                        stop_id_reached = True
-
-                except queue.Full:
-                    logger.debug('Timed out on queue insert.')
-
-        except SystemExit:
             try:
-                terminate_event.set()
-                logger.info('Stopping full scan...')
-            except:
-                terminate_event.set()
+                for process_no in range(CONNECTION_PROCESSES):
+                    # apply spacing to single digit process_no for nicer logging in case of 10+ processes
+                    PROCESS_LOGGING_FILLER = '0' if CONNECTION_PROCESSES > 9 and process_no < 9 else ''
+                    process_tag_nice = ''.join(('P#', PROCESS_LOGGING_FILLER, str(process_no + 1), ' '))
 
-        finally:
-            logger.info('Waiting for the worker processes to complete...')
+                    process = multiprocessing.Process(target=worker_process,
+                                                      args=(process_tag_nice, scan_mode, id_queue, db_lock, config_lock,
+                                                            proxy_lock, HTTPS_PROXY, proxy_event, fail_event, terminate_event),
+                                                      daemon=True)
+                    process.start()
+                    process_list.append(process)
+                    sleep(ConstantsInterface.PROCESS_START_WAIT_INTERVAL)
 
-            for process in process_list:
-                process.join()
+                while not stop_id_reached and not terminate_event.is_set():
+                    try:
+                        # pass only the start product_id for the current batch
+                        id_queue.put(product_id, True, ConstantsInterface.QUEUE_WAIT_TIMEOUT)
+                        # skip an IDS_IN_BATCH interval
+                        product_id += IDS_IN_BATCH
 
-            logger.info('The worker processes have been stopped.')
+                        if product_id > STOP_ID:
+                            logger.info(f'Stop id of {STOP_ID} reached. Halting processing...')
+                            stop_id_reached = True
 
-    elif scan_mode == 'update':
-        logger.info('--- Running in UPDATE scan mode ---')
+                    except queue.Full:
+                        logger.debug('Timed out on queue insert.')
 
-        update_scan_section = configParser['UPDATE_SCAN']
+            except SystemExit:
+                try:
+                    terminate_event.set()
+                    logger.info('Stopping full scan...')
+                except:
+                    terminate_event.set()
 
-        try:
-            last_id = update_scan_section.getint('last_id')
-        except ValueError:
-            last_id = 0
+            finally:
+                logger.info('Waiting for the worker processes to complete...')
 
-        ID_SAVE_FREQUENCY = update_scan_section.getint('id_save_frequency')
+                for process in process_list:
+                    process.join()
 
-        if last_id > 0:
-            logger.info(f'Restarting update scan from id: {last_id}.')
+                logger.info('The worker processes have been stopped.')
 
-        try:
-            with requests.Session() as session, sqlite3.connect(DB_FILE_PATH) as db_connection:
-                db_cursor = db_connection.execute('SELECT gp_id FROM gog_products WHERE gp_id > ? '
-                                                  'AND gp_int_delisted IS NULL ORDER BY 1', (last_id,))
-                id_list = db_cursor.fetchall()
-                logger.debug('Retrieved all existing product ids from the DB...')
+        case 'update':
+            logger.info('--- Running in UPDATE scan mode ---')
 
-                last_id_counter = 0
+            update_scan_section = configParser['UPDATE_SCAN']
 
-                for id_entry in id_list:
-                    current_product_id = id_entry[0]
+            try:
+                last_id = update_scan_section.getint('last_id')
+            except ValueError:
+                last_id = 0
 
-                    if current_product_id not in SKIP_IDS:
-                        logger.debug(f'Now processing id {current_product_id}...')
-                        retries_complete = False
-                        retry_counter = 0
+            ID_SAVE_FREQUENCY = update_scan_section.getint('id_save_frequency')
 
-                        while not retries_complete and not terminate_event.is_set():
-                            if retry_counter > 0:
-                                logger.warning(f'Retry number {retry_counter}. Sleeping for {RETRY_SLEEP_INTERVAL}s...')
-                                sleep(RETRY_SLEEP_INTERVAL)
-                                logger.warning(f'Reprocessing id {current_product_id}...')
+            if last_id > 0:
+                logger.info(f'Restarting update scan from id: {last_id}.')
 
-                            retries_complete, http_status = gog_product_extended_query('', current_product_id, scan_mode, HTTPS_PROXY, db_lock,
-                                                                                       session, db_connection)
+            try:
+                with requests.Session() as session, sqlite3.connect(DB_FILE_PATH) as db_connection:
+                    db_cursor = db_connection.execute('SELECT gp_id FROM gog_products WHERE gp_id > ? '
+                                                      'AND gp_int_delisted IS NULL ORDER BY 1', (last_id,))
+                    id_list = db_cursor.fetchall()
+                    logger.debug('Retrieved all existing product ids from the DB...')
 
-                            if retries_complete:
+                    last_id_counter = 0
+
+                    for id_entry in id_list:
+                        current_product_id = id_entry[0]
+
+                        if current_product_id not in SKIP_IDS:
+                            logger.debug(f'Now processing id {current_product_id}...')
+                            retries_complete = False
+                            retry_counter = 0
+
+                            while not retries_complete and not terminate_event.is_set():
                                 if retry_counter > 0:
-                                    logger.info(f'Succesfully retried for {current_product_id}.')
+                                    logger.warning(f'Retry number {retry_counter}. Sleeping for {RETRY_SLEEP_INTERVAL}s...')
+                                    sleep(RETRY_SLEEP_INTERVAL)
+                                    logger.warning(f'Reprocessing id {current_product_id}...')
 
-                                last_id_counter += 1
+                                retries_complete, http_status = gog_product_extended_query('', current_product_id, scan_mode, HTTPS_PROXY,
+                                                                                           db_lock, session, db_connection)
 
-                            else:
-                                retry_counter += 1
-                                # terminate the scan if the RETRY_COUNT limit is exceeded
-                                if retry_counter > RETRY_COUNT:
-                                    # skip the id if the server returns HTTP 500
-                                    if http_status == ConstantsInterface.HTTP_INTERNAL_SERVER_ERROR:
-                                        logger.warning(f'Skipping id {current_product_id} due to an HTTP 500 error code.')
-                                        retries_complete = True
-                                    else:
-                                        logger.critical('Retry count exceeded, terminating scan!')
-                                        fail_event.set()
-                                        terminate_event.set()
-                    else:
-                        logger.warning(f'Skipping the following id: {current_product_id}.')
+                                if retries_complete:
+                                    if retry_counter > 0:
+                                        logger.info(f'Succesfully retried for {current_product_id}.')
 
-                    if last_id_counter % ID_SAVE_FREQUENCY == 0 and not terminate_event.is_set():
-                        configParser.read(CONF_FILE_PATH)
-                        configParser['UPDATE_SCAN']['last_id'] = str(current_product_id)
+                                    last_id_counter += 1
 
-                        with open(CONF_FILE_PATH, 'w') as file:
-                            configParser.write(file)
-
-                        logger.info(f'Saved scan up to last_id of {current_product_id}.')
-
-                db_connection.execute(ConstantsInterface.OPTIMIZE_QUERY)
-
-        except SystemExit:
-            terminate_event.set()
-            logger.info('Stopping update scan...')
-
-    elif scan_mode == 'new':
-        logger.info('--- Running in NEW scan mode ---')
-
-        try:
-            with requests.Session() as session, sqlite3.connect(DB_FILE_PATH) as db_connection:
-                logger.info('Running scan for new arrival entries...')
-                page_no = 1
-                # start off with 1, then use whatever is returned by the API call
-                new_page_count = 1
-                # use default website pagination, which means the response can be split across 2+ pages in the API call
-                while page_no <= new_page_count and not terminate_event.is_set():
-                    retries_complete = False
-                    retry_counter = 0
-
-                    while not retries_complete and not terminate_event.is_set():
-                        if retry_counter > 0:
-                            logger.warning(f'Retry number {retry_counter}. Sleeping for {RETRY_SLEEP_INTERVAL}s...')
-                            sleep(RETRY_SLEEP_INTERVAL)
-                            logger.warning(f'Reprocessing new arrivals page {page_no}...')
-
-                        new_params = ''.join(('limit=48&releaseStatuses=in:new-arrival&order=desc:releaseDate&productType=in:game,pack,dlc,extras&page=',
-                                              # locales and currency don't matter here, but emulate default GOG website behavior
-                                              str(page_no), '&countryCode=BE&locale=en-US&currencyCode=EUR'))
-                        retries_complete, new_page_count = gog_product_games_catalog_query(new_params, scan_mode, HTTPS_PROXY, db_lock,
-                                                                                           session, db_connection)
-
-                        if retries_complete:
-                            if retry_counter > 0:
-                                logger.info(f'Succesfully retried for page {page_no}.')
-
-                            if new_page_count is None:
-                                logger.critical('Invalid page count received, terminating scan!')
-                                fail_event.set()
-                                terminate_event.set()
-
-                            page_no += 1
-
-                        else:
-                            retry_counter += 1
-                            # terminate the scan if the RETRY_COUNT limit is exceeded
-                            if retry_counter > RETRY_COUNT:
-                                logger.critical('Retry count exceeded, terminating scan!')
-                                fail_event.set()
-                                terminate_event.set()
-
-                logger.info('Running scan for upcoming entries...')
-                page_no = 1
-                # start off with 1, then use whatever is returned by the API call
-                upcoming_page_count = 1
-                # use default website pagination, which means the response can be split across 2+ pages in the API call
-                while page_no <= upcoming_page_count and not terminate_event.is_set():
-                    retries_complete = False
-                    retry_counter = 0
-
-                    while not retries_complete and not terminate_event.is_set():
-                        if retry_counter > 0:
-                            logger.warning(f'Retry number {retry_counter}. Sleeping for {RETRY_SLEEP_INTERVAL}s...')
-                            sleep(RETRY_SLEEP_INTERVAL)
-                            logger.warning(f'Reprocessing upcoming entries page {page_no}...')
-
-                        upcoming_params = ''.join(('limit=48&releaseStatuses=in:upcoming&order=desc:releaseDate&productType=in:game,pack,dlc,extras&page=',
-                                                   # locales and currency don't matter here, but emulate default GOG website behavior
-                                                   str(page_no), '&countryCode=BE&locale=en-US&currencyCode=EUR'))
-                        retries_complete, upcoming_page_count = gog_product_games_catalog_query(upcoming_params, scan_mode, HTTPS_PROXY, db_lock,
-                                                                                                session, db_connection)
-
-                        if retries_complete:
-                            if retry_counter > 0:
-                                logger.info(f'Succesfully retried for page {page_no}.')
-
-                            if upcoming_page_count is None:
-                                logger.critical('Invalid page count received, terminating scan!')
-                                fail_event.set()
-                                terminate_event.set()
-
-                            page_no += 1
-
-                        else:
-                            retry_counter += 1
-                            # terminate the scan if the RETRY_COUNT limit is exceeded
-                            if retry_counter > RETRY_COUNT:
-                                logger.critical('Retry count exceeded, terminating scan!')
-                                fail_event.set()
-                                terminate_event.set()
-
-                db_connection.execute(ConstantsInterface.OPTIMIZE_QUERY)
-
-        except SystemExit:
-            terminate_event.set()
-            logger.info('Stopping new scan...')
-
-    elif scan_mode == 'catalog':
-        logger.info('--- Running in CATALOG scan mode ---')
-
-        catalog_scan_section = configParser['CATALOG_SCAN']
-
-        try:
-            searchAfter = catalog_scan_section.getint('last_id')
-        except ValueError:
-            searchAfter = 0
-
-        ID_SAVE_FREQUENCY = catalog_scan_section.getint('id_save_frequency')
-
-        if searchAfter > 0:
-            logger.info(f'Restarting update scan from id: {searchAfter}.')
-
-        try:
-            with requests.Session() as session, sqlite3.connect(DB_FILE_PATH) as db_connection:
-                newSearchAfter = 0
-                last_id_counter = 0
-
-                while searchAfter is not None and not terminate_event.is_set():
-                    retries_complete = False
-                    retry_counter = 0
-
-                    while not retries_complete and not terminate_event.is_set():
-                        if retry_counter > 0:
-                            logger.warning(f'Retry number {retry_counter}. Sleeping for {RETRY_SLEEP_INTERVAL}s...')
-                            sleep(RETRY_SLEEP_INTERVAL)
-                            logger.warning(f'Reprocessing catalog entries from id {searchAfter}...')
-
-                        catalog_params = f'limit=48&order=asc:externalProductId&searchAfter={searchAfter}'
-                        retries_complete, newSearchAfter = gog_product_games_catalog_query(catalog_params, scan_mode, HTTPS_PROXY, db_lock,
-                                                                                           session, db_connection)
-
-                        if retries_complete:
-                            if retry_counter > 0:
-                                logger.info(f'Succesfully retried for id {searchAfter}.')
-
-                            searchAfter = newSearchAfter
-                            # the GOG (website) game catalog paginates at 48 ids per page
-                            last_id_counter += 48
-
-                            if searchAfter is not None:
-                                if last_id_counter % ID_SAVE_FREQUENCY == 0 and not terminate_event.is_set():
-                                    configParser.read(CONF_FILE_PATH)
-                                    configParser['CATALOG_SCAN']['last_id'] = str(searchAfter)
-
-                                    with open(CONF_FILE_PATH, 'w') as file:
-                                        configParser.write(file)
-
-                                    logger.info(f'Saved scan up to last_id of {searchAfter}.')
-
-                        else:
-                            retry_counter += 1
-                            # terminate the scan if the RETRY_COUNT limit is exceeded
-                            if retry_counter > RETRY_COUNT:
-                                logger.critical('Retry count exceeded, terminating scan!')
-                                fail_event.set()
-                                terminate_event.set()
-
-                db_connection.execute(ConstantsInterface.OPTIMIZE_QUERY)
-
-        except SystemExit:
-            terminate_event.set()
-            logger.info('Stopping catalog scan...')
-
-    elif scan_mode == 'builds':
-        logger.info('--- Running in BUILDS scan mode ---')
-
-        try:
-            with requests.Session() as session, sqlite3.connect(DB_FILE_PATH) as db_connection:
-                db_cursor = db_connection.execute('SELECT gb_int_id FROM gog_builds WHERE gb_int_title IS NULL ORDER BY 1')
-                id_list = db_cursor.fetchall()
-
-                logger.debug('Retrieved all unidentified build product ids from the DB...')
-
-                for id_entry in id_list:
-                    current_product_id = id_entry[0]
-
-                    if current_product_id not in SKIP_IDS:
-                        logger.debug(f'Now processing id {current_product_id}...')
-                        retries_complete = False
-                        retry_counter = 0
-
-                        while not retries_complete and not terminate_event.is_set():
-                            if retry_counter > 0:
-                                logger.warning(f'Retry number {retry_counter}. Sleeping for {RETRY_SLEEP_INTERVAL}s...')
-                                sleep(RETRY_SLEEP_INTERVAL)
-                                logger.warning(f'Reprocessing id {current_product_id}...')
-
-                            retries_complete, http_status = gog_product_extended_query('', current_product_id, scan_mode, HTTPS_PROXY, db_lock,
-                                                                                       session, db_connection)
-
-                            if retries_complete:
-                                if retry_counter > 0:
-                                    logger.info(f'Succesfully retried for {current_product_id}.')
-                            else:
-                                retry_counter += 1
-                                # terminate the scan if the RETRY_COUNT limit is exceeded
-                                if retry_counter > RETRY_COUNT:
-                                    # skip the id if the server returns HTTP 500
-                                    if http_status == ConstantsInterface.HTTP_INTERNAL_SERVER_ERROR:
-                                        logger.warning(f'Skipping id {current_product_id} due to an HTTP 500 error code.')
-                                        retries_complete = True
-                                    else:
-                                        logger.critical('Retry count exceeded, terminating scan!')
-                                        fail_event.set()
-                                        terminate_event.set()
-                    else:
-                        logger.warning(f'Skipping the following id: {current_product_id}.')
-
-                db_connection.execute(ConstantsInterface.OPTIMIZE_QUERY)
-
-        except SystemExit:
-            terminate_event.set()
-            logger.info('Stopping builds scan...')
-
-    elif scan_mode == 'releases':
-        logger.info('--- Running in RELEASES scan mode ---')
-
-        try:
-            with requests.Session() as session, sqlite3.connect(DB_FILE_PATH) as db_connection:
-                db_cursor = db_connection.execute('SELECT gr_external_id FROM gog_releases WHERE gr_external_id NOT IN '
-                                                  '(SELECT gp_id FROM gog_products ORDER BY 1) ORDER BY 1')
-                id_list = db_cursor.fetchall()
-
-                logger.debug('Retrieved all missing external releases ids from the DB...')
-
-                for id_entry in id_list:
-                    current_product_id = id_entry[0]
-
-                    if current_product_id not in SKIP_IDS:
-                        logger.debug(f'Now processing id {current_product_id}...')
-                        retries_complete = False
-                        retry_counter = 0
-
-                        while not retries_complete and not terminate_event.is_set():
-                            if retry_counter > 0:
-                                logger.warning(f'Retry number {retry_counter}. Sleeping for {RETRY_SLEEP_INTERVAL}s...')
-                                sleep(RETRY_SLEEP_INTERVAL)
-                                logger.warning(f'Reprocessing id {current_product_id}...')
-
-                            retries_complete, http_status = gog_product_extended_query('', current_product_id, scan_mode, HTTPS_PROXY, db_lock,
-                                                                                       session, db_connection)
-
-                            if retries_complete:
-                                if retry_counter > 0:
-                                    logger.info(f'Succesfully retried for {current_product_id}.')
-                            else:
-                                retry_counter += 1
-                                # terminate the scan if the RETRY_COUNT limit is exceeded
-                                if retry_counter > RETRY_COUNT:
-                                    # skip the id if the server returns HTTP 500
-                                    if http_status == ConstantsInterface.HTTP_INTERNAL_SERVER_ERROR:
-                                        logger.warning(f'Skipping id {current_product_id} due to an HTTP 500 error code.')
-                                        retries_complete = True
-                                    else:
-                                        logger.critical('Retry count exceeded, terminating scan!')
-                                        fail_event.set()
-                                        terminate_event.set()
-                    else:
-                        logger.warning(f'Skipping the following id: {current_product_id}.')
-
-                db_connection.execute(ConstantsInterface.OPTIMIZE_QUERY)
-
-        except SystemExit:
-            terminate_event.set()
-            logger.info('Stopping releases scan...')
-
-    elif scan_mode == 'extract':
-        logger.info('--- Running in FILE EXTRACT scan mode ---')
-
-        try:
-            with sqlite3.connect(DB_FILE_PATH) as db_connection:
-                db_cursor = db_connection.execute('SELECT gp_id FROM gog_products WHERE gp_int_delisted IS NULL ORDER BY 1')
-                id_list = db_cursor.fetchall()
-                logger.debug('Retrieved all existing product ids from the DB...')
-
-                for id_entry in id_list:
-                    current_product_id = id_entry[0]
-                    logger.debug(f'Now processing id {current_product_id}...')
-
-                    gog_files_extract_parser(db_connection, current_product_id)
-
-                db_connection.execute(ConstantsInterface.OPTIMIZE_QUERY)
-
-        except SystemExit:
-            terminate_event.set()
-            logger.info('Stopping extract scan...')
-
-    elif scan_mode == 'manual':
-        logger.info('--- Running in MANUAL scan mode ---')
-
-        manual_scan_section = configParser['MANUAL_SCAN']
-        id_list = []
-
-        try:
-            id_list = [int(product_id.strip()) for product_id in
-                       manual_scan_section.get('id_list').split(',') if product_id != '']
-        except ValueError:
-            logger.critical('Could not parse id list!')
-            raise SystemExit(5)
-
-        if len(id_list) == 0:
-            logger.warning('Nothing to scan!')
-            raise SystemExit(0)
-
-        try:
-            with requests.Session() as session, sqlite3.connect(DB_FILE_PATH) as db_connection:
-                for product_id in id_list:
-                    logger.info(f'Running scan for id {product_id}...')
-                    retries_complete = False
-                    retry_counter = 0
-
-                    while not retries_complete and not terminate_event.is_set():
-                        if retry_counter > 0:
-                            logger.warning(f'Retry number {retry_counter}. Sleeping for {RETRY_SLEEP_INTERVAL}s...')
-                            sleep(RETRY_SLEEP_INTERVAL)
-                            logger.warning(f'Reprocessing id {product_id}...')
-
-                        retries_complete, http_status = gog_product_extended_query('', product_id, scan_mode, HTTPS_PROXY, db_lock,
-                                                                                   session, db_connection)
-
-                        if retries_complete:
-                            if retry_counter > 0:
-                                logger.info(f'Succesfully retried for {product_id}.')
-                        else:
-                            retry_counter += 1
-                            # terminate the scan if the RETRY_COUNT limit is exceeded
-                            if retry_counter > RETRY_COUNT:
-                                # skip the id if the server returns HTTP 500
-                                if http_status == ConstantsInterface.HTTP_INTERNAL_SERVER_ERROR:
-                                    logger.warning(f'Skipping id {product_id} due to an HTTP 500 error code.')
-                                    retries_complete = True
                                 else:
+                                    retry_counter += 1
+                                    # terminate the scan if the RETRY_COUNT limit is exceeded
+                                    if retry_counter > RETRY_COUNT:
+                                        # skip the id if the server returns HTTP 500
+                                        if http_status == ConstantsInterface.HTTP_INTERNAL_SERVER_ERROR:
+                                            logger.warning(f'Skipping id {current_product_id} due to an HTTP 500 error code.')
+                                            retries_complete = True
+                                        else:
+                                            logger.critical('Retry count exceeded, terminating scan!')
+                                            fail_event.set()
+                                            terminate_event.set()
+                        else:
+                            logger.warning(f'Skipping the following id: {current_product_id}.')
+
+                        if last_id_counter % ID_SAVE_FREQUENCY == 0 and not terminate_event.is_set():
+                            configParser.read(CONF_FILE_PATH)
+                            configParser['UPDATE_SCAN']['last_id'] = str(current_product_id)
+
+                            with open(CONF_FILE_PATH, 'w') as file:
+                                configParser.write(file)
+
+                            logger.info(f'Saved scan up to last_id of {current_product_id}.')
+
+                    db_connection.execute(ConstantsInterface.OPTIMIZE_QUERY)
+
+            except SystemExit:
+                terminate_event.set()
+                logger.info('Stopping update scan...')
+
+        case 'new':
+            logger.info('--- Running in NEW scan mode ---')
+
+            try:
+                with requests.Session() as session, sqlite3.connect(DB_FILE_PATH) as db_connection:
+                    logger.info('Running scan for new arrival entries...')
+                    page_no = 1
+                    # start off with 1, then use whatever is returned by the API call
+                    new_page_count = 1
+                    # use default website pagination, which means the response can be split across 2+ pages in the API call
+                    while page_no <= new_page_count and not terminate_event.is_set():
+                        retries_complete = False
+                        retry_counter = 0
+
+                        while not retries_complete and not terminate_event.is_set():
+                            if retry_counter > 0:
+                                logger.warning(f'Retry number {retry_counter}. Sleeping for {RETRY_SLEEP_INTERVAL}s...')
+                                sleep(RETRY_SLEEP_INTERVAL)
+                                logger.warning(f'Reprocessing new arrivals page {page_no}...')
+
+                            new_params = ''.join(('limit=48&releaseStatuses=in:new-arrival&order=desc:releaseDate&productType=in:game,pack,dlc,extras&page=',
+                                                  # locales and currency don't matter here, but emulate default GOG website behavior
+                                                  str(page_no), '&countryCode=BE&locale=en-US&currencyCode=EUR'))
+                            retries_complete, new_page_count = gog_product_games_catalog_query(new_params, scan_mode, HTTPS_PROXY,
+                                                                                               db_lock, session, db_connection)
+
+                            if retries_complete:
+                                if retry_counter > 0:
+                                    logger.info(f'Succesfully retried for page {page_no}.')
+
+                                if new_page_count is None:
+                                    logger.critical('Invalid page count received, terminating scan!')
+                                    fail_event.set()
+                                    terminate_event.set()
+
+                                page_no += 1
+
+                            else:
+                                retry_counter += 1
+                                # terminate the scan if the RETRY_COUNT limit is exceeded
+                                if retry_counter > RETRY_COUNT:
                                     logger.critical('Retry count exceeded, terminating scan!')
                                     fail_event.set()
                                     terminate_event.set()
 
-                db_connection.execute(ConstantsInterface.OPTIMIZE_QUERY)
-
-        except SystemExit:
-            terminate_event.set()
-            logger.info('Stopping manual scan...')
-
-    elif scan_mode == 'delisted':
-        logger.info('--- Running in DELISTED scan mode ---')
-
-        try:
-            with requests.Session() as session, sqlite3.connect(DB_FILE_PATH) as db_connection:
-                db_cursor = db_connection.execute('SELECT gp_id FROM gog_products WHERE gp_int_delisted IS NOT NULL ORDER BY 1')
-                id_list = db_cursor.fetchall()
-                logger.debug('Retrieved all delisted product ids from the DB...')
-
-                for id_entry in id_list:
-                    current_product_id = id_entry[0]
-
-                    if current_product_id not in SKIP_IDS:
-                        logger.debug(f'Now processing id {current_product_id}...')
+                    logger.info('Running scan for upcoming entries...')
+                    page_no = 1
+                    # start off with 1, then use whatever is returned by the API call
+                    upcoming_page_count = 1
+                    # use default website pagination, which means the response can be split across 2+ pages in the API call
+                    while page_no <= upcoming_page_count and not terminate_event.is_set():
                         retries_complete = False
                         retry_counter = 0
 
@@ -1802,34 +1481,337 @@ if __name__ == "__main__":
                             if retry_counter > 0:
                                 logger.warning(f'Retry number {retry_counter}. Sleeping for {RETRY_SLEEP_INTERVAL}s...')
                                 sleep(RETRY_SLEEP_INTERVAL)
-                                logger.warning(f'Reprocessing id {current_product_id}...')
+                                logger.warning(f'Reprocessing upcoming entries page {page_no}...')
 
-                            retries_complete, http_status = gog_product_extended_query('', current_product_id, scan_mode, HTTPS_PROXY, db_lock,
-                                                                                       session, db_connection)
+                            upcoming_params = ''.join(('limit=48&releaseStatuses=in:upcoming&order=desc:releaseDate&productType=in:game,pack,dlc,extras&page=',
+                                                       # locales and currency don't matter here, but emulate default GOG website behavior
+                                                       str(page_no), '&countryCode=BE&locale=en-US&currencyCode=EUR'))
+                            retries_complete, upcoming_page_count = gog_product_games_catalog_query(upcoming_params, scan_mode, HTTPS_PROXY,
+                                                                                                    db_lock, session, db_connection)
 
                             if retries_complete:
                                 if retry_counter > 0:
-                                    logger.info(f'Succesfully retried for {current_product_id}.')
+                                    logger.info(f'Succesfully retried for page {page_no}.')
+
+                                if upcoming_page_count is None:
+                                    logger.critical('Invalid page count received, terminating scan!')
+                                    fail_event.set()
+                                    terminate_event.set()
+
+                                page_no += 1
+
+                            else:
+                                retry_counter += 1
+                                # terminate the scan if the RETRY_COUNT limit is exceeded
+                                if retry_counter > RETRY_COUNT:
+                                    logger.critical('Retry count exceeded, terminating scan!')
+                                    fail_event.set()
+                                    terminate_event.set()
+
+                    db_connection.execute(ConstantsInterface.OPTIMIZE_QUERY)
+
+            except SystemExit:
+                terminate_event.set()
+                logger.info('Stopping new scan...')
+
+        case 'catalog':
+            logger.info('--- Running in CATALOG scan mode ---')
+
+            catalog_scan_section = configParser['CATALOG_SCAN']
+
+            try:
+                searchAfter = catalog_scan_section.getint('last_id')
+            except ValueError:
+                searchAfter = 0
+
+            ID_SAVE_FREQUENCY = catalog_scan_section.getint('id_save_frequency')
+
+            if searchAfter > 0:
+                logger.info(f'Restarting update scan from id: {searchAfter}.')
+
+            try:
+                with requests.Session() as session, sqlite3.connect(DB_FILE_PATH) as db_connection:
+                    newSearchAfter = 0
+                    last_id_counter = 0
+
+                    while searchAfter is not None and not terminate_event.is_set():
+                        retries_complete = False
+                        retry_counter = 0
+
+                        while not retries_complete and not terminate_event.is_set():
+                            if retry_counter > 0:
+                                logger.warning(f'Retry number {retry_counter}. Sleeping for {RETRY_SLEEP_INTERVAL}s...')
+                                sleep(RETRY_SLEEP_INTERVAL)
+                                logger.warning(f'Reprocessing catalog entries from id {searchAfter}...')
+
+                            catalog_params = f'limit=48&order=asc:externalProductId&searchAfter={searchAfter}'
+                            retries_complete, newSearchAfter = gog_product_games_catalog_query(catalog_params, scan_mode, HTTPS_PROXY,
+                                                                                               db_lock, session, db_connection)
+
+                            if retries_complete:
+                                if retry_counter > 0:
+                                    logger.info(f'Succesfully retried for id {searchAfter}.')
+
+                                searchAfter = newSearchAfter
+                                # the GOG (website) game catalog paginates at 48 ids per page
+                                last_id_counter += 48
+
+                                if searchAfter is not None:
+                                    if last_id_counter % ID_SAVE_FREQUENCY == 0 and not terminate_event.is_set():
+                                        configParser.read(CONF_FILE_PATH)
+                                        configParser['CATALOG_SCAN']['last_id'] = str(searchAfter)
+
+                                        with open(CONF_FILE_PATH, 'w') as file:
+                                            configParser.write(file)
+
+                                        logger.info(f'Saved scan up to last_id of {searchAfter}.')
+
+                            else:
+                                retry_counter += 1
+                                # terminate the scan if the RETRY_COUNT limit is exceeded
+                                if retry_counter > RETRY_COUNT:
+                                    logger.critical('Retry count exceeded, terminating scan!')
+                                    fail_event.set()
+                                    terminate_event.set()
+
+                    db_connection.execute(ConstantsInterface.OPTIMIZE_QUERY)
+
+            except SystemExit:
+                terminate_event.set()
+                logger.info('Stopping catalog scan...')
+
+        case 'builds':
+            logger.info('--- Running in BUILDS scan mode ---')
+
+            try:
+                with requests.Session() as session, sqlite3.connect(DB_FILE_PATH) as db_connection:
+                    db_cursor = db_connection.execute('SELECT gb_int_id FROM gog_builds WHERE gb_int_title IS NULL ORDER BY 1')
+                    id_list = db_cursor.fetchall()
+
+                    logger.debug('Retrieved all unidentified build product ids from the DB...')
+
+                    for id_entry in id_list:
+                        current_product_id = id_entry[0]
+
+                        if current_product_id not in SKIP_IDS:
+                            logger.debug(f'Now processing id {current_product_id}...')
+                            retries_complete = False
+                            retry_counter = 0
+
+                            while not retries_complete and not terminate_event.is_set():
+                                if retry_counter > 0:
+                                    logger.warning(f'Retry number {retry_counter}. Sleeping for {RETRY_SLEEP_INTERVAL}s...')
+                                    sleep(RETRY_SLEEP_INTERVAL)
+                                    logger.warning(f'Reprocessing id {current_product_id}...')
+
+                                retries_complete, http_status = gog_product_extended_query('', current_product_id, scan_mode, HTTPS_PROXY,
+                                                                                           db_lock, session, db_connection)
+
+                                if retries_complete:
+                                    if retry_counter > 0:
+                                        logger.info(f'Succesfully retried for {current_product_id}.')
+                                else:
+                                    retry_counter += 1
+                                    # terminate the scan if the RETRY_COUNT limit is exceeded
+                                    if retry_counter > RETRY_COUNT:
+                                        # skip the id if the server returns HTTP 500
+                                        if http_status == ConstantsInterface.HTTP_INTERNAL_SERVER_ERROR:
+                                            logger.warning(f'Skipping id {current_product_id} due to an HTTP 500 error code.')
+                                            retries_complete = True
+                                        else:
+                                            logger.critical('Retry count exceeded, terminating scan!')
+                                            fail_event.set()
+                                            terminate_event.set()
+                        else:
+                            logger.warning(f'Skipping the following id: {current_product_id}.')
+
+                    db_connection.execute(ConstantsInterface.OPTIMIZE_QUERY)
+
+            except SystemExit:
+                terminate_event.set()
+                logger.info('Stopping builds scan...')
+
+        case 'releases':
+            logger.info('--- Running in RELEASES scan mode ---')
+
+            try:
+                with requests.Session() as session, sqlite3.connect(DB_FILE_PATH) as db_connection:
+                    db_cursor = db_connection.execute('SELECT gr_external_id FROM gog_releases WHERE gr_external_id NOT IN '
+                                                      '(SELECT gp_id FROM gog_products ORDER BY 1) ORDER BY 1')
+                    id_list = db_cursor.fetchall()
+
+                    logger.debug('Retrieved all missing external releases ids from the DB...')
+
+                    for id_entry in id_list:
+                        current_product_id = id_entry[0]
+
+                        if current_product_id not in SKIP_IDS:
+                            logger.debug(f'Now processing id {current_product_id}...')
+                            retries_complete = False
+                            retry_counter = 0
+
+                            while not retries_complete and not terminate_event.is_set():
+                                if retry_counter > 0:
+                                    logger.warning(f'Retry number {retry_counter}. Sleeping for {RETRY_SLEEP_INTERVAL}s...')
+                                    sleep(RETRY_SLEEP_INTERVAL)
+                                    logger.warning(f'Reprocessing id {current_product_id}...')
+
+                                retries_complete, http_status = gog_product_extended_query('', current_product_id, scan_mode, HTTPS_PROXY,
+                                                                                           db_lock, session, db_connection)
+
+                                if retries_complete:
+                                    if retry_counter > 0:
+                                        logger.info(f'Succesfully retried for {current_product_id}.')
+                                else:
+                                    retry_counter += 1
+                                    # terminate the scan if the RETRY_COUNT limit is exceeded
+                                    if retry_counter > RETRY_COUNT:
+                                        # skip the id if the server returns HTTP 500
+                                        if http_status == ConstantsInterface.HTTP_INTERNAL_SERVER_ERROR:
+                                            logger.warning(f'Skipping id {current_product_id} due to an HTTP 500 error code.')
+                                            retries_complete = True
+                                        else:
+                                            logger.critical('Retry count exceeded, terminating scan!')
+                                            fail_event.set()
+                                            terminate_event.set()
+                        else:
+                            logger.warning(f'Skipping the following id: {current_product_id}.')
+
+                    db_connection.execute(ConstantsInterface.OPTIMIZE_QUERY)
+
+            except SystemExit:
+                terminate_event.set()
+                logger.info('Stopping releases scan...')
+
+        case 'extract':
+            logger.info('--- Running in FILE EXTRACT scan mode ---')
+
+            try:
+                with sqlite3.connect(DB_FILE_PATH) as db_connection:
+                    db_cursor = db_connection.execute('SELECT gp_id FROM gog_products WHERE gp_int_delisted IS NULL ORDER BY 1')
+                    id_list = db_cursor.fetchall()
+                    logger.debug('Retrieved all existing product ids from the DB...')
+
+                    for id_entry in id_list:
+                        current_product_id = id_entry[0]
+                        logger.debug(f'Now processing id {current_product_id}...')
+
+                        gog_files_extract_parser(db_connection, current_product_id)
+
+                    db_connection.execute(ConstantsInterface.OPTIMIZE_QUERY)
+
+            except SystemExit:
+                terminate_event.set()
+                logger.info('Stopping extract scan...')
+
+        case 'manual':
+            logger.info('--- Running in MANUAL scan mode ---')
+
+            manual_scan_section = configParser['MANUAL_SCAN']
+            id_list = []
+
+            try:
+                id_list = [int(product_id.strip()) for product_id in
+                        manual_scan_section.get('id_list').split(',') if product_id != '']
+            except ValueError:
+                logger.critical('Could not parse id list!')
+                raise SystemExit(3)
+
+            if len(id_list) == 0:
+                logger.warning('Nothing to scan!')
+                raise SystemExit(0)
+
+            try:
+                with requests.Session() as session, sqlite3.connect(DB_FILE_PATH) as db_connection:
+                    for product_id in id_list:
+                        logger.info(f'Running scan for id {product_id}...')
+                        retries_complete = False
+                        retry_counter = 0
+
+                        while not retries_complete and not terminate_event.is_set():
+                            if retry_counter > 0:
+                                logger.warning(f'Retry number {retry_counter}. Sleeping for {RETRY_SLEEP_INTERVAL}s...')
+                                sleep(RETRY_SLEEP_INTERVAL)
+                                logger.warning(f'Reprocessing id {product_id}...')
+
+                            retries_complete, http_status = gog_product_extended_query('', product_id, scan_mode, HTTPS_PROXY,
+                                                                                       db_lock, session, db_connection)
+
+                            if retries_complete:
+                                if retry_counter > 0:
+                                    logger.info(f'Succesfully retried for {product_id}.')
                             else:
                                 retry_counter += 1
                                 # terminate the scan if the RETRY_COUNT limit is exceeded
                                 if retry_counter > RETRY_COUNT:
                                     # skip the id if the server returns HTTP 500
                                     if http_status == ConstantsInterface.HTTP_INTERNAL_SERVER_ERROR:
-                                        logger.warning(f'Skipping id {current_product_id} due to an HTTP 500 error code.')
+                                        logger.warning(f'Skipping id {product_id} due to an HTTP 500 error code.')
                                         retries_complete = True
                                     else:
                                         logger.critical('Retry count exceeded, terminating scan!')
                                         fail_event.set()
                                         terminate_event.set()
-                    else:
-                        logger.warning(f'Skipping the following id: {current_product_id}.')
 
-                db_connection.execute(ConstantsInterface.OPTIMIZE_QUERY)
+                    db_connection.execute(ConstantsInterface.OPTIMIZE_QUERY)
 
-        except SystemExit:
-            terminate_event.set()
-            logger.info('Stopping delisted scan...')
+            except SystemExit:
+                terminate_event.set()
+                logger.info('Stopping manual scan...')
+
+        case 'delisted':
+            logger.info('--- Running in DELISTED scan mode ---')
+
+            try:
+                with requests.Session() as session, sqlite3.connect(DB_FILE_PATH) as db_connection:
+                    db_cursor = db_connection.execute('SELECT gp_id FROM gog_products WHERE gp_int_delisted IS NOT NULL ORDER BY 1')
+                    id_list = db_cursor.fetchall()
+                    logger.debug('Retrieved all delisted product ids from the DB...')
+
+                    for id_entry in id_list:
+                        current_product_id = id_entry[0]
+
+                        if current_product_id not in SKIP_IDS:
+                            logger.debug(f'Now processing id {current_product_id}...')
+                            retries_complete = False
+                            retry_counter = 0
+
+                            while not retries_complete and not terminate_event.is_set():
+                                if retry_counter > 0:
+                                    logger.warning(f'Retry number {retry_counter}. Sleeping for {RETRY_SLEEP_INTERVAL}s...')
+                                    sleep(RETRY_SLEEP_INTERVAL)
+                                    logger.warning(f'Reprocessing id {current_product_id}...')
+
+                                retries_complete, http_status = gog_product_extended_query('', current_product_id, scan_mode, HTTPS_PROXY,
+                                                                                           db_lock, session, db_connection)
+
+                                if retries_complete:
+                                    if retry_counter > 0:
+                                        logger.info(f'Succesfully retried for {current_product_id}.')
+                                else:
+                                    retry_counter += 1
+                                    # terminate the scan if the RETRY_COUNT limit is exceeded
+                                    if retry_counter > RETRY_COUNT:
+                                        # skip the id if the server returns HTTP 500
+                                        if http_status == ConstantsInterface.HTTP_INTERNAL_SERVER_ERROR:
+                                            logger.warning(f'Skipping id {current_product_id} due to an HTTP 500 error code.')
+                                            retries_complete = True
+                                        else:
+                                            logger.critical('Retry count exceeded, terminating scan!')
+                                            fail_event.set()
+                                            terminate_event.set()
+                        else:
+                            logger.warning(f'Skipping the following id: {current_product_id}.')
+
+                    db_connection.execute(ConstantsInterface.OPTIMIZE_QUERY)
+
+            except SystemExit:
+                terminate_event.set()
+                logger.info('Stopping delisted scan...')
+
+        case _:
+            logger.error('Invalid scan mode. Please correct the value in the configuration file!')
+            raise SystemExit(4)
 
     if HTTPS_PROXY and START_PROXY:
         ProxyInterface.stop_proxy_process()
@@ -1854,4 +1836,4 @@ if __name__ == "__main__":
 
     # return a non-zero exit code if a scan failure was encountered
     if terminate_event.is_set() and fail_event.is_set():
-        raise SystemExit(6)
+        raise SystemExit(5)
