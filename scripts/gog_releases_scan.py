@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 '''
 @author: Winter Snowfall
-@version: 5.21
-@date: 22/11/2026
+@version: 5.22
+@date: 28/11/2026
 '''
 
 import json
@@ -15,6 +15,7 @@ import logging
 import argparse
 import platform
 import difflib
+import re
 import os
 from sys import argv
 from configparser import ConfigParser
@@ -66,6 +67,12 @@ UPDATE_ID_QUERY = ('UPDATE gog_releases SET gr_int_updated = ?, '
                    'gr_visible_in_library = ?, '
                    'gr_aggregated_rating = ? WHERE gr_external_id = ?')
 
+# CONSTANTS
+# non-standard unicode values (either encoded or not) which need to be purged from the JSON API output;
+# the state of being encoded or not encoded in the original text output seems to depend on some form
+# of unicode string black magic that I can't quite understand...
+JSON_UNICODE_REMOVAL_REGEX = re.compile(r'|\\u0092|\\u0093|\\u0094|\\u0097')
+
 def sigterm_handler(signum, frame):
     # exceptions may happen here as well due to logger syncronization mayhem on shutdown
     try:
@@ -107,7 +114,12 @@ def gog_releases_query(process_tag, release_id, scan_mode, https_proxy, db_lock,
             entry_count = db_cursor.fetchone()[0]
 
             if not (entry_count == 1 and scan_mode == 'full'):
-                json_parsed = json.loads(response.text, object_pairs_hook=OrderedDict)
+                # ignore unicode control characters which can be part of release summaries;
+                # these chars do absolutely nothing relevant but can mess with SQL imports/export and sometimes
+                # even with unicode conversions from and to the db... why do you do this, GOG, why???
+                filtered_response = JSON_UNICODE_REMOVAL_REGEX.sub('', response.text)
+
+                json_parsed = json.loads(filtered_response, object_pairs_hook=OrderedDict)
                 json_formatted = json.dumps(json_parsed, sort_keys=True, indent=4, separators=(',', ': '), ensure_ascii=False)
 
                 # process unmodified fields
